@@ -3,6 +3,7 @@ import {
   createBatch,
   deleteBatch,
   getBatchById,
+  getBatchOrdersForOperator,
   getBatches,
   getOperatorBatchById,
   getOperatorBatches,
@@ -316,6 +317,33 @@ export const updateBatchStatusHandler = async (
     }
 
     res.status(200).json({ success: true, message: `Batch marked ${status}`, data: batch });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/batches/:id/orders - buyer list + summary for one own batch.
+export const getBatchOrdersHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const id = String(req.params.id);
+
+    const result = await getBatchOrdersForOperator(email, id);
+    if (!result) {
+      res.status(404).json({ success: false, message: "Batch not found" });
+      return;
+    }
+
+    res.status(200).json({ success: true, message: "Batch orders fetched", data: result });
   } catch (error) {
     next(error);
   }

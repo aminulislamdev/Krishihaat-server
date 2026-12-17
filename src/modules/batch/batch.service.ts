@@ -1,7 +1,11 @@
 import mongoose from "mongoose";
 import { httpError } from "../../utils/httpError.js";
 import { getCropById } from "../crop/crop.service.js";
-import { countCommittedOrdersByBatch, syncOrdersWithBatchStatus } from "../order/order.service.js";
+import {
+  countCommittedOrdersByBatch,
+  getOrdersByBatch,
+  syncOrdersWithBatchStatus,
+} from "../order/order.service.js";
 import { getUserByEmail } from "../user/user.service.js";
 import Batch from "./batch.model.js";
 
@@ -249,4 +253,28 @@ export const updateBatchStatus = async (operatorEmail: string, id: string, newSt
   await syncOrdersWithBatchStatus(id, newStatus as "dispatched" | "delivered" | "cancelled");
 
   return updated;
+};
+
+// The buyer list of one own batch, with a summary for the header.
+// Ownership is checked first - another operator's batch is a 404.
+export const getBatchOrdersForOperator = async (operatorEmail: string, id: string) => {
+  const batch = await getOperatorBatchById(operatorEmail, id);
+  if (!batch) return null;
+
+  const orders = await getOrdersByBatch(id);
+
+  // Revenue only counts money that was really paid.
+  const revenue = orders
+    .filter((order) => order.paymentStatus === "paid")
+    .reduce((sum, order) => sum + (order.totalAmount ?? 0), 0);
+
+  const summary = {
+    totalOrders: orders.length,
+    // Kg sold is exactly the kg removed from the batch capacity.
+    totalKgSold: (batch.totalKg ?? 0) - (batch.availableKg ?? 0),
+    kgLeft: batch.availableKg ?? 0,
+    revenue,
+  };
+
+  return { batch, orders, summary };
 };

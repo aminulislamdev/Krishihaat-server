@@ -5,6 +5,7 @@ import {
   createBatchHandler,
   deleteBatchHandler,
   getBatchHandler,
+  getBatchOrdersHandler,
   getBatchesHandler,
   getOperatorBatchHandler,
   getOperatorBatchesHandler,
@@ -34,6 +35,9 @@ batchRoutes.delete("/:id", verifyToken, verifyOperator, deleteBatchHandler);
 
 // Public: details page of one batch.
 batchRoutes.get("/:id", getBatchHandler);
+
+// Owner: the buyer list of one own batch (with summary).
+batchRoutes.get("/:id/orders", verifyToken, verifyOperator, getBatchOrdersHandler);
 
 // Routes mounted at /api/operator
 export const operatorBatchRoutes = Router();
