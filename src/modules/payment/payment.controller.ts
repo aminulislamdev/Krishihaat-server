@@ -6,6 +6,7 @@ import {
   confirmPaidOrder,
   createCheckoutSession,
   failPayment,
+  getAdminPayments,
   getMyPayments,
   verifySessionForBuyer,
 } from "./payment.service.js";
@@ -147,5 +148,23 @@ export const stripeWebhookHandler = async (req: Request, res: Response): Promise
   } catch {
     // A 500 tells Stripe to retry the webhook later.
     res.status(500).json({ success: false, message: "Webhook handling failed" });
+  }
+};
+
+// GET /api/admin/payments - admin view of every payment record.
+export const getAdminPaymentsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    // Optional ?status=VALID|FAILED|CANCELLED filter.
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+
+    const result = await getAdminPayments(status);
+
+    res.status(200).json({ success: true, message: "Payments fetched", data: result });
+  } catch (error) {
+    next(error);
   }
 };

@@ -163,3 +163,32 @@ export const getOperatorRevenue = async (operatorEmail: string) => {
 
   return result?.total ?? 0;
 };
+
+// Sum of every VALID payment - the platform's total revenue.
+export const getTotalValidRevenue = async () => {
+  const [result] = await Payment.aggregate([
+    { $match: { status: "VALID" } },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+
+  return result?.total ?? 0;
+};
+
+// Admin overview: every payment record (optionally by status)
+// plus the total revenue of ALL valid payments.
+// The revenue is intentionally independent of the status filter,
+// so the number above the table stays the same while filtering.
+export const getAdminPayments = async (status?: string) => {
+  const filter: Record<string, unknown> = {};
+
+  if (status) {
+    filter.status = status;
+  }
+
+  const [payments, totalValidRevenue] = await Promise.all([
+    Payment.find(filter).sort({ createdAt: -1 }),
+    getTotalValidRevenue(),
+  ]);
+
+  return { payments, totalValidRevenue };
+};
