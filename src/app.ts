@@ -3,7 +3,9 @@ import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { orderRoutes } from "./modules/order/order.routes.js";
+import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
+import { cropRoutes } from "./modules/crop/crop.routes.js";
 import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
 
 export const app = express();
@@ -11,6 +13,10 @@ export const app = express();
 // Allow only our Next.js client to call this API.
 // credentials: true lets the browser send cookies when needed.
 app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+
+// Stripe needs the RAW request body to verify the webhook signature,
+// so this one route must be registered BEFORE express.json().
+app.post("/api/payments/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
 
 // Parse incoming JSON request bodies.
 app.use(express.json());
@@ -21,6 +27,7 @@ app.get("/", (req, res) => {
 });
 
 // Feature modules (each module has model/service/controller/routes).
+app.use("/api/crops", cropRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/user", userStatsRoutes);
 app.use("/api/admin", adminUserRoutes);
