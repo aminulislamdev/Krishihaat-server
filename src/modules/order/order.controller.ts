@@ -1,5 +1,69 @@
 import type { NextFunction, Request, Response } from "express";
-import { getMyOrderById, getMyOrders } from "./order.service.js";
+import { createCheckoutSession } from "../payment/payment.service.js";
+import { createOrder, getMyOrderById, getMyOrders } from "./order.service.js";
+
+// POST /api/orders - the logged-in buyer places a pre-order
+// and gets the Stripe Checkout URL to pay.
+export const createOrderHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+
+    // Read text fields safely: only plain strings, trimmed.
+    const batchId = typeof body.batchId === "string" ? body.batchId : "";
+    const buyerPhone = typeof body.buyerPhone === "string" ? body.buyerPhone.trim() : "";
+    const deliveryDistrict =
+      typeof body.deliveryDistrict === "string" ? body.deliveryDistrict.trim() : "";
+    const deliveryAddress =
+      typeof body.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
+
+    if (!batchId || !buyerPhone || !deliveryDistrict || !deliveryAddress) {
+      res.status(400).json({
+        success: false,
+        message: "batchId, buyerPhone, deliveryDistrict and deliveryAddress are required",
+      });
+      return;
+    }
+
+    // Must be a whole number - the exact range is checked again in the service.
+    const quantityKg = Number(body.quantityKg);
+    if (!Number.isInteger(quantityKg) || quantityKg <= 0) {
+      res.status(400).json({ success: false, message: "quantityKg must be a whole number" });
+      return;
+    }
+
+    // The service re-checks the batch and calculates the total.
+    const order = await createOrder(
+      { batchId, quantityKg, buyerPhone, deliveryDistrict, deliveryAddress },
+      email
+    );
+
+    // Start the Stripe payment for this order right away.
+    const session = await createCheckoutSession(String(order._id), email);
+
+    res.status(201).json({
+      success: true,
+      message: "Order created",
+      data: {
+        orderId: order._id,
+        tranId: order.tranId,
+        checkoutUrl: session?.url,
+        sessionId: session?.id,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
 // GET /api/orders/my - the logged-in buyer's own orders.
 export const getMyOrdersHandler = async (

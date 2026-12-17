@@ -1,4 +1,8 @@
 import mongoose from "mongoose";
+import { httpError } from "../../utils/httpError.js";
+import { generateTranId } from "../../utils/tranId.js";
+import { getBatchById } from "../batch/batch.service.js";
+import { getUserByEmail } from "../user/user.service.js";
 import Order from "./order.model.js";
 
 // Get all orders of one buyer, newest first.
@@ -81,6 +85,16 @@ export const markOrderFailed = async (orderId: string) => {
   );
 };
 
+// The kg was already sold to someone else: the payment stays VALID
+// but the order must be refunded.
+export const markOrderRefundPending = async (orderId: string) => {
+  return Order.findOneAndUpdate(
+    { _id: orderId, paymentStatus: "paid" },
+    { $set: { status: "cancelled", paymentStatus: "refund_pending" } },
+    { returnDocument: "after" }
+  );
+};
+
 // Count the orders of one batch that were confirmed or moved further.
 // The batch delete guard (BR-06) uses this: a batch with real buyers
 // must never be deleted. Cancelled/failed orders do not block deletion.
@@ -115,4 +129,75 @@ export const syncOrdersWithBatchStatus = async (
 // The caller must check batch ownership BEFORE calling this.
 export const getOrdersByBatch = async (batchId: string) => {
   return Order.find({ batchId }).sort({ createdAt: -1 });
+};
+
+// What the buyer sends when placing a pre-order.
+export type OrderInput = {
+  batchId: string;
+  quantityKg: number;
+  buyerPhone: string;
+  deliveryDistrict: string;
+  deliveryAddress: string;
+};
+
+// Create a pre-order for the logged-in buyer.
+// Every price and identity value is taken from the database,
+// never from the request body.
+export const createOrder = async (data: OrderInput, buyerEmail: string) => {
+  const buyer = await getUserByEmail(buyerEmail);
+  if (!buyer) throw httpError(404, "User not found");
+
+  const batch = await getBatchById(data.batchId);
+  if (!batch) throw httpError(404, "Batch not found");
+
+  // BR-02: only an open batch before its harvest date can be ordered.
+  if (batch.status !== "open") {
+    throw httpError(400, "This batch is not open for orders");
+  }
+  if ((batch.harvestDate?.getTime() ?? 0) < Date.now()) {
+    throw httpError(400, "Orders are closed: the harvest date has passed");
+  }
+
+  // BR-03: whole number, at least the minimum order, not more than available.
+  if (!Number.isInteger(data.quantityKg) || data.quantityKg < (batch.minOrderKg ?? 0)) {
+    throw httpError(400, `quantityKg must be a whole number of at least ${batch.minOrderKg} kg`);
+  }
+  if (data.quantityKg > (batch.availableKg ?? 0)) {
+    throw httpError(400, `Only ${batch.availableKg} kg left in this batch`);
+  }
+
+  // BR-04: the total is always calculated here on the server.
+  const pricePerKg = batch.pricePerKg ?? 0;
+  const deliveryCharge = batch.deliveryCharge ?? 0;
+  const totalAmount = data.quantityKg * pricePerKg + deliveryCharge;
+
+  return Order.create({
+    batchId: batch._id,
+
+    // Snapshot copied from the batch at order time.
+    batchTitle: batch.title ?? "",
+    cropName: batch.cropName ?? "",
+    image: batch.image ?? "",
+    harvestDate: batch.harvestDate ?? new Date(),
+    operatorEmail: batch.operatorEmail ?? "",
+    farmName: batch.farmName ?? "",
+
+    // Buyer identity from the token user, contact details from the form.
+    buyerName: buyer.name ?? "",
+    buyerEmail: buyer.email ?? buyerEmail,
+    buyerPhone: data.buyerPhone,
+    deliveryAddress: data.deliveryAddress,
+    deliveryDistrict: data.deliveryDistrict,
+
+    // Numbers copied from the batch + the server-calculated total.
+    quantityKg: data.quantityKg,
+    pricePerKg,
+    deliveryCharge,
+    totalAmount,
+
+    // A new pre-order always starts unpaid.
+    status: "pending",
+    paymentStatus: "unpaid",
+    tranId: generateTranId(),
+  });
 };
