@@ -110,3 +110,9 @@ export const syncOrdersWithBatchStatus = async (
     { $set: { status: "cancelled", paymentStatus: "refund_pending" } }
   );
 };
+
+// All orders of one batch (operator buyer list).
+// The caller must check batch ownership BEFORE calling this.
+export const getOrdersByBatch = async (batchId: string) => {
+  return Order.find({ batchId }).sort({ createdAt: -1 });
+};
