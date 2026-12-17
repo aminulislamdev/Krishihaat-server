@@ -1,3 +1,7 @@
+import type Stripe from "stripe";
+import { env } from "../../config/env.js";
+import { getStripe } from "../../config/stripe.js";
+import { getOrderById, markOrderFailed, markOrderPaid } from "../order/order.service.js";
 import Payment from "./payment.model.js";
 
 // Get the payment history of one buyer, newest first.
@@ -10,4 +14,125 @@ export const getMyPayments = async (buyerEmail: string, status?: string) => {
   }
 
   return Payment.find(filter).sort({ createdAt: -1 });
+};
+
+// Create a Stripe Checkout page for one pending order.
+// The buyer is redirected to the URL Stripe returns.
+export const createCheckoutSession = async (orderId: string, buyerEmail: string) => {
+  const order = await getOrderById(orderId);
+
+  // Ownership + state checks: only the buyer's own unpaid order.
+  if (!order || order.buyerEmail !== buyerEmail) return null;
+
+  if (order.status !== "pending" || order.paymentStatus !== "unpaid") {
+    throw new Error("This order is not waiting for payment");
+  }
+
+  const session = await getStripe().checkout.sessions.create({
+    mode: "payment",
+    customer_email: order.buyerEmail,
+    line_items: [
+      {
+        quantity: 1,
+        price_data: {
+          currency: env.STRIPE_CURRENCY,
+          // Stripe amounts use the smallest currency unit (cents / paisa).
+          unit_amount: Math.round(order.totalAmount * 100),
+          product_data: {
+            name: order.batchTitle,
+            description: `${order.quantityKg} kg from ${order.farmName}`,
+          },
+        },
+      },
+    ],
+    // Metadata travels with the session, so the webhook
+    // and the success page can find this order again.
+    metadata: { orderId: String(order._id), tranId: order.tranId },
+    success_url: `${env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${env.CLIENT_URL}/payment/cancel?order_id=${order._id}`,
+  });
+
+  return session;
+};
+
+// Load a Checkout Session straight from Stripe.
+// We never trust a session id alone - Stripe must confirm it.
+export const retrieveCheckoutSession = async (sessionId: string) => {
+  return getStripe().checkout.sessions.retrieve(sessionId);
+};
+
+// Confirm an order after Stripe says it was paid.
+// Safe to call twice: the webhook AND the success page both call it.
+export const confirmPaidOrder = async (orderId: string, session: Stripe.Checkout.Session) => {
+  const order = await getOrderById(orderId);
+  if (!order) return null;
+
+  // Already confirmed by a previous callback -> nothing to do.
+  if (order.paymentStatus === "paid") return order;
+
+  // The amount Stripe actually charged must match our own stored total.
+  if (session.amount_total !== Math.round(order.totalAmount * 100)) {
+    throw new Error("Payment amount does not match the order total");
+  }
+
+  // Conditional update: if two callbacks arrive together, only one wins.
+  const paidOrder = await markOrderPaid(orderId);
+  if (!paidOrder) return order;
+
+  // Save the VALID payment record exactly once.
+  await Payment.create({
+    orderId: paidOrder._id,
+    batchId: paidOrder.batchId,
+    tranId: paidOrder.tranId,
+    paymentIntentId:
+      typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
+    amount: paidOrder.totalAmount,
+    currency: (session.currency ?? env.STRIPE_CURRENCY).toUpperCase(),
+    status: "VALID",
+    cardType: session.payment_method_types?.[0],
+    buyerEmail: paidOrder.buyerEmail,
+    operatorEmail: paidOrder.operatorEmail,
+    cropName: paidOrder.cropName,
+  });
+
+  return paidOrder;
+};
+
+// Record a failed or cancelled payment attempt.
+export const failPayment = async (orderId: string, status: "FAILED" | "CANCELLED") => {
+  const failedOrder = await markOrderFailed(orderId);
+  if (!failedOrder) return; // the order was not pending anymore
+
+  await Payment.create({
+    orderId: failedOrder._id,
+    batchId: failedOrder.batchId,
+    tranId: failedOrder.tranId,
+    amount: failedOrder.totalAmount,
+    currency: env.STRIPE_CURRENCY.toUpperCase(),
+    status,
+    buyerEmail: failedOrder.buyerEmail,
+    operatorEmail: failedOrder.operatorEmail,
+    cropName: failedOrder.cropName,
+  });
+};
+
+// Confirm the payment shown on the success page.
+// The session id from the URL is not trusted - we ask Stripe about it.
+export const verifySessionForBuyer = async (sessionId: string, buyerEmail: string) => {
+  const session = await retrieveCheckoutSession(sessionId);
+
+  const orderId = session.metadata?.orderId;
+  if (!orderId) return null;
+
+  const order = await getOrderById(orderId);
+  // Only the buyer who owns the order may confirm it.
+  if (!order || order.buyerEmail !== buyerEmail) return null;
+
+  // Stripe says it is paid -> confirm (same safe function as the webhook).
+  if (session.payment_status === "paid") {
+    await confirmPaidOrder(orderId, session);
+  }
+
+  // Return the fresh state.
+  return getOrderById(orderId);
 };

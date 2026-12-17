@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// A payment record is created by the SSLCommerz flow:
+// A payment record is created by the Stripe flow:
 // one row for every attempt (a failed try, then a valid one, ...).
 export const PAYMENT_RECORD_STATUSES = ["VALID", "FAILED", "CANCELLED"] as const;
 
@@ -12,15 +12,15 @@ const paymentSchema = new mongoose.Schema({
   // Same tranId as the order - it links both collections.
   tranId: { type: String, required: true },
 
-  // SSLCommerz validation id (only exists for valid payments).
-  valId: { type: String },
+  // Stripe PaymentIntent id (only exists for valid payments).
+  paymentIntentId: { type: String },
 
   amount: { type: Number, required: true },
-  currency: { type: String, default: "BDT" },
+  currency: { type: String, required: true },
 
   status: { type: String, enum: PAYMENT_RECORD_STATUSES, required: true },
 
-  // Payment method returned by SSLCommerz (e.g. bKash, VISA).
+  // Payment method returned by Stripe (e.g. card).
   cardType: { type: String },
 
   // Copied values for history and analytics.
