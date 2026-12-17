@@ -12,14 +12,14 @@ type Env = {
   BETTER_AUTH_URL: string;
   JWT_SECRET: string;
   CLIENT_URL: string;
-  SSLCZ_STORE_ID?: string;
-  SSLCZ_STORE_PASSWORD?: string;
-  SSLCZ_IS_SANDBOX?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_CURRENCY: string;
   GEMINI_API_KEY?: string;
 };
 
 // These are the env vars the foundation really needs to boot.
-// SSLCommerz and Gemini keys are only required later, when their
+// Stripe and Gemini keys are only required later, when their
 // modules (payment / ai) are actually used.
 const REQUIRED_ENV_VARS = [
   "PORT",
@@ -52,8 +52,8 @@ export const env: Env = {
   BETTER_AUTH_URL: process.env.BETTER_AUTH_URL as string,
   JWT_SECRET: process.env.JWT_SECRET as string,
   CLIENT_URL: process.env.CLIENT_URL as string,
-  SSLCZ_STORE_ID: process.env.SSLCZ_STORE_ID,
-  SSLCZ_STORE_PASSWORD: process.env.SSLCZ_STORE_PASSWORD,
-  SSLCZ_IS_SANDBOX: process.env.SSLCZ_IS_SANDBOX,
+  STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
+  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
+  STRIPE_CURRENCY: process.env.STRIPE_CURRENCY || "usd",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
 };
