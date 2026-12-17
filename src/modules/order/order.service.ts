@@ -1,0 +1,54 @@
+import mongoose from "mongoose";
+import Order from "./order.model.js";
+
+// Get all orders of one buyer, newest first.
+// The email always comes from the token (req.user.email),
+// so a buyer can never see someone else's orders.
+export const getMyOrders = async (buyerEmail: string, status?: string) => {
+  const filter: Record<string, unknown> = { buyerEmail };
+
+  if (status) {
+    filter.status = status;
+  }
+
+  return Order.find(filter).sort({ createdAt: -1 });
+};
+
+// Get one order by id - but only if it belongs to this buyer.
+export const getMyOrderById = async (buyerEmail: string, orderId: string) => {
+  // A malformed id would make Mongoose throw, so we return null instead.
+  if (!mongoose.isValidObjectId(orderId)) return null;
+
+  // buyerEmail in the filter IS the ownership check.
+  return Order.findOne({ _id: orderId, buyerEmail });
+};
+
+// Dashboard numbers, calculated by MongoDB (aggregation).
+export const getBuyerStats = async (buyerEmail: string) => {
+  const [stats] = await Order.aggregate([
+    // 1. Only this buyer's orders.
+    { $match: { buyerEmail } },
+    // 2. Group everything into one row of numbers.
+    {
+      $group: {
+        _id: null,
+        totalOrders: { $sum: 1 },
+        // Active = confirmed or dispatched.
+        activeOrders: {
+          $sum: { $cond: [{ $in: ["$status", ["confirmed", "dispatched"]] }, 1, 0] },
+        },
+        // Kg and money only count orders that were actually paid.
+        totalKg: { $sum: { $cond: [{ $eq: ["$paymentStatus", "paid"] }, "$quantityKg", 0] } },
+        totalSpent: { $sum: { $cond: [{ $eq: ["$paymentStatus", "paid"] }, "$totalAmount", 0] } },
+      },
+    },
+  ]);
+
+  // No orders yet -> return zeros so the dashboard still renders.
+  return {
+    totalOrders: stats?.totalOrders ?? 0,
+    activeOrders: stats?.activeOrders ?? 0,
+    totalKg: stats?.totalKg ?? 0,
+    totalSpent: stats?.totalSpent ?? 0,
+  };
+};
