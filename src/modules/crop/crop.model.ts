@@ -10,6 +10,15 @@ export const CROP_CATEGORIES = [
   "Spice",
 ] as const;
 
+// A category from the list above, e.g. "Fruit".
+export type CropCategory = (typeof CROP_CATEGORIES)[number];
+
+// Type guard: checks the value at runtime AND tells TypeScript
+// it is a valid category afterwards.
+export const isCropCategory = (value: string): value is CropCategory => {
+  return CROP_CATEGORIES.some((allowed) => allowed === value);
+};
+
 const cropSchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
   category: { type: String, enum: CROP_CATEGORIES, required: true },
