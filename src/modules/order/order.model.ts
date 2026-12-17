@@ -42,7 +42,7 @@ const orderSchema = new mongoose.Schema({
   status: { type: String, enum: ORDER_STATUSES, default: "pending" },
   paymentStatus: { type: String, enum: PAYMENT_STATUSES, default: "unpaid" },
 
-  // Unique id we send to SSLCommerz to identify this payment.
+  // Unique id that links this order to its payment attempts.
   tranId: { type: String, required: true, unique: true },
 
   createdAt: { type: Date, default: Date.now },

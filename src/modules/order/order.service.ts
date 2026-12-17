@@ -52,3 +52,31 @@ export const getBuyerStats = async (buyerEmail: string) => {
     totalSpent: stats?.totalSpent ?? 0,
   };
 };
+
+// Find one order by id without an ownership filter.
+// Used by the payment callbacks, which have no logged-in user.
+export const getOrderById = async (orderId: string) => {
+  if (!mongoose.isValidObjectId(orderId)) return null;
+
+  return Order.findById(orderId);
+};
+
+// Move an order to confirmed/paid.
+// The paymentStatus condition makes this safe to call twice:
+// only the first call changes the document, the second returns null.
+export const markOrderPaid = async (orderId: string) => {
+  return Order.findOneAndUpdate(
+    { _id: orderId, paymentStatus: { $ne: "paid" } },
+    { $set: { status: "confirmed", paymentStatus: "paid" } },
+    { returnDocument: "after" }
+  );
+};
+
+// Move a pending order to failed (payment failed or checkout expired).
+export const markOrderFailed = async (orderId: string) => {
+  return Order.findOneAndUpdate(
+    { _id: orderId, status: "pending" },
+    { $set: { status: "failed" } },
+    { returnDocument: "after" }
+  );
+};
