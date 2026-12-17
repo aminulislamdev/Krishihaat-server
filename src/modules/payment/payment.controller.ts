@@ -1,5 +1,14 @@
 import type { NextFunction, Request, Response } from "express";
-import { getMyPayments } from "./payment.service.js";
+import type Stripe from "stripe";
+import { env } from "../../config/env.js";
+import { getStripe } from "../../config/stripe.js";
+import {
+  confirmPaidOrder,
+  createCheckoutSession,
+  failPayment,
+  getMyPayments,
+  verifySessionForBuyer,
+} from "./payment.service.js";
 
 // GET /api/payments/my - the logged-in buyer's payment history.
 export const getMyPaymentsHandler = async (
@@ -22,5 +31,121 @@ export const getMyPaymentsHandler = async (
     res.status(200).json({ success: true, message: "Payments fetched", data: payments });
   } catch (error) {
     next(error);
+  }
+};
+
+// POST /api/payments/checkout - start Stripe Checkout for one order.
+export const createCheckoutHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const { orderId } = req.body as { orderId?: unknown };
+    if (typeof orderId !== "string" || !orderId) {
+      res.status(400).json({ success: false, message: "orderId is required" });
+      return;
+    }
+
+    const session = await createCheckoutSession(orderId, email);
+    if (!session) {
+      res.status(404).json({ success: false, message: "Order not found" });
+      return;
+    }
+
+    // The client redirects the buyer to checkoutUrl.
+    res.status(200).json({
+      success: true,
+      message: "Checkout created",
+      data: { checkoutUrl: session.url, sessionId: session.id },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/payments/verify/:sessionId - called by the success page.
+export const verifySessionHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    // Express 5 types params as string | string[], so we normalize it.
+    const sessionId = String(req.params.sessionId);
+
+    const order = await verifySessionForBuyer(sessionId, email);
+    if (!order) {
+      res.status(404).json({ success: false, message: "Order not found" });
+      return;
+    }
+
+    res.status(200).json({ success: true, message: "Payment checked", data: order });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// POST /api/payments/webhook - Stripe calls this after payment events.
+// It is registered in app.ts BEFORE express.json(),
+// because the signature check needs the raw request body.
+export const stripeWebhookHandler = async (req: Request, res: Response): Promise<void> => {
+  const signature = req.headers["stripe-signature"];
+
+  // Without the endpoint secret we cannot prove the request came from Stripe.
+  if (!env.STRIPE_WEBHOOK_SECRET) {
+    res.status(500).json({ success: false, message: "Stripe webhook secret is not configured" });
+    return;
+  }
+
+  if (typeof signature !== "string") {
+    res.status(400).json({ success: false, message: "Missing Stripe signature" });
+    return;
+  }
+
+  let event: Stripe.Event;
+  try {
+    // constructEvent checks the signature. It throws when the body
+    // was changed or the request did not come from Stripe.
+    event = getStripe().webhooks.constructEvent(req.body, signature, env.STRIPE_WEBHOOK_SECRET);
+  } catch {
+    res.status(400).json({ success: false, message: "Invalid Stripe signature" });
+    return;
+  }
+
+  try {
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object;
+
+      // payment_status "paid" means the money really was collected.
+      if (session.payment_status === "paid" && session.metadata?.orderId) {
+        await confirmPaidOrder(session.metadata.orderId, session);
+      }
+    } else if (event.type === "checkout.session.expired") {
+      // The buyer never finished paying - close the order.
+      const session = event.data.object;
+      if (session.metadata?.orderId) {
+        await failPayment(session.metadata.orderId, "CANCELLED");
+      }
+    }
+    // Other event types are ignored on purpose.
+
+    // Answer 200 quickly so Stripe stops retrying.
+    res.status(200).json({ received: true });
+  } catch {
+    // A 500 tells Stripe to retry the webhook later.
+    res.status(500).json({ success: false, message: "Webhook handling failed" });
   }
 };
