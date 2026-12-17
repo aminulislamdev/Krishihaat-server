@@ -6,7 +6,7 @@ import { orderRoutes } from "./modules/order/order.routes.js";
 import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { cropRoutes, adminCropRoutes } from "./modules/crop/crop.routes.js";
-import { batchRoutes } from "./modules/batch/batch.routes.js";
+import { batchRoutes, operatorBatchRoutes } from "./modules/batch/batch.routes.js";
 import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
 
 export const app = express();
@@ -30,6 +30,7 @@ app.get("/", (req, res) => {
 // Feature modules (each module has model/service/controller/routes).
 app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
+app.use("/api/operator", operatorBatchRoutes);
 app.use("/api/admin/crops", adminCropRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/user", userStatsRoutes);
