@@ -9,6 +9,7 @@ import {
   getOperatorBatchHandler,
   getOperatorBatchesHandler,
   updateBatchHandler,
+  updateBatchStatusHandler,
 } from "./batch.controller.js";
 
 // Routes mounted at /api/batches
@@ -24,6 +25,9 @@ batchRoutes.post("/", verifyToken, verifyOperator, createBatchHandler);
 
 // Owner: edit an open batch (BR-06 rules live in the service).
 batchRoutes.patch("/:id", verifyToken, verifyOperator, updateBatchHandler);
+
+// Owner: dispatch / deliver / cancel - only the transitions in BR-09.
+batchRoutes.patch("/:id/status", verifyToken, verifyOperator, updateBatchStatusHandler);
 
 // Owner: delete a batch - 409 while it has confirmed orders (BR-06).
 batchRoutes.delete("/:id", verifyToken, verifyOperator, deleteBatchHandler);

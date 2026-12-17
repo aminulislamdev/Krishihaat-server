@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { httpError } from "../../utils/httpError.js";
 import { getCropById } from "../crop/crop.service.js";
-import { countCommittedOrdersByBatch } from "../order/order.service.js";
+import { countCommittedOrdersByBatch, syncOrdersWithBatchStatus } from "../order/order.service.js";
 import { getUserByEmail } from "../user/user.service.js";
 import Batch from "./batch.model.js";
 
@@ -210,4 +210,43 @@ export const deleteBatch = async (operatorEmail: string, id: string) => {
 
   await batch.deleteOne();
   return batch;
+};
+
+// The only allowed status changes (BR-09).
+// Everything not listed here is rejected.
+const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+  open: ["dispatched", "cancelled"],
+  dispatched: ["delivered"],
+  delivered: [],
+  cancelled: [],
+};
+
+// Move one own batch to its next status and let all its orders follow.
+export const updateBatchStatus = async (operatorEmail: string, id: string, newStatus: string) => {
+  const batch = await getOperatorBatchById(operatorEmail, id);
+  if (!batch) return null;
+
+  const currentStatus = batch.status ?? "open";
+  const allowed = ALLOWED_TRANSITIONS[currentStatus] ?? [];
+
+  if (!allowed.includes(newStatus)) {
+    throw httpError(400, `Cannot change a batch from ${currentStatus} to ${newStatus}`);
+  }
+
+  // The condition repeats the current status, so a batch that changed
+  // in the meantime (e.g. two clicks) cannot be moved twice.
+  const updated = await Batch.findOneAndUpdate(
+    { _id: id, operatorEmail, status: currentStatus },
+    { $set: { status: newStatus } },
+    { returnDocument: "after" }
+  );
+
+  if (!updated) {
+    throw httpError(409, "The batch was changed by someone else. Please refresh.");
+  }
+
+  // Every order of the batch follows the batch status.
+  await syncOrdersWithBatchStatus(id, newStatus as "dispatched" | "delivered" | "cancelled");
+
+  return updated;
 };

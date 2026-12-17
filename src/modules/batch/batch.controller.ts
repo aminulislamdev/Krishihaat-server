@@ -7,6 +7,7 @@ import {
   getOperatorBatchById,
   getOperatorBatches,
   updateBatch,
+  updateBatchStatus,
   type BatchUpdateInput,
 } from "./batch.service.js";
 
@@ -276,6 +277,45 @@ export const deleteBatchHandler = async (
     }
 
     res.status(200).json({ success: true, message: "Batch deleted", data: batch });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// PATCH /api/batches/:id/status - dispatch, deliver or cancel an own batch.
+export const updateBatchStatusHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const id = String(req.params.id);
+
+    // Only these three target statuses are valid input.
+    // "open" can never be set again (BR-09).
+    const { status } = req.body as { status?: unknown };
+    const validTargets = ["dispatched", "delivered", "cancelled"];
+    if (typeof status !== "string" || !validTargets.includes(status)) {
+      res.status(400).json({
+        success: false,
+        message: "status must be dispatched, delivered or cancelled",
+      });
+      return;
+    }
+
+    const batch = await updateBatchStatus(email, id, status);
+    if (!batch) {
+      res.status(404).json({ success: false, message: "Batch not found" });
+      return;
+    }
+
+    res.status(200).json({ success: true, message: `Batch marked ${status}`, data: batch });
   } catch (error) {
     next(error);
   }
