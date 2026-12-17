@@ -1,9 +1,11 @@
 import { Router } from "express";
+import { verifyAdmin } from "../../middlewares/verifyAdmin.js";
 import { verifyOperator } from "../../middlewares/verifyOperator.js";
 import { verifyToken } from "../../middlewares/verifyToken.js";
 import {
   createBatchHandler,
   deleteBatchHandler,
+  getAdminBatchesHandler,
   getBatchHandler,
   getBatchOrdersHandler,
   getBatchesHandler,
@@ -51,3 +53,9 @@ operatorBatchRoutes.get("/batches/:id", verifyToken, verifyOperator, getOperator
 
 // Aggregation numbers for the operator dashboard.
 operatorBatchRoutes.get("/stats", verifyToken, verifyOperator, getOperatorStatsHandler);
+
+// Routes mounted at /api/admin/batches
+export const adminBatchRoutes = Router();
+
+// Only admins can see every batch of every operator (read-only).
+adminBatchRoutes.get("/", verifyToken, verifyAdmin, getAdminBatchesHandler);

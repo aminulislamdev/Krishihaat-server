@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import {
   createBatch,
   deleteBatch,
+  getAdminBatches,
   getBatchById,
   getBatchOrdersForOperator,
   getBatches,
@@ -366,6 +367,24 @@ export const getOperatorStatsHandler = async (
     const stats = await getOperatorStats(email);
 
     res.status(200).json({ success: true, message: "Stats fetched", data: stats });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/admin/batches - admin read-only list of all batches.
+export const getAdminBatchesHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    // Optional ?status= filter.
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+
+    const batches = await getAdminBatches(status);
+
+    res.status(200).json({ success: true, message: "Batches fetched", data: batches });
   } catch (error) {
     next(error);
   }

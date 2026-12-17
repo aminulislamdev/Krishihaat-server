@@ -322,3 +322,19 @@ export const reduceAvailableKg = async (batchId: string, quantityKg: number) => 
     { returnDocument: "after" }
   );
 };
+
+// Admin overview: every batch of every operator (read-only).
+export const getAdminBatches = async (status?: string) => {
+  const filter: Record<string, unknown> = {};
+
+  if (status) {
+    filter.status = status;
+  }
+
+  return Batch.find(filter).sort({ createdAt: -1 });
+};
+
+// Total number of batches on the platform (admin overview card).
+export const countAllBatches = async () => {
+  return Batch.countDocuments({});
+};
