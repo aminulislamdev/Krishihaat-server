@@ -9,9 +9,6 @@ import {
   getBatchHandler,
   getBatchOrdersHandler,
   getBatchesHandler,
-  getOperatorBatchHandler,
-  getOperatorBatchesHandler,
-  getOperatorStatsHandler,
   updateBatchHandler,
   updateBatchStatusHandler,
 } from "./batch.controller.js";
@@ -41,18 +38,6 @@ batchRoutes.get("/:id", getBatchHandler);
 
 // Owner: the buyer list of one own batch (with summary).
 batchRoutes.get("/:id/orders", verifyToken, verifyOperator, getBatchOrdersHandler);
-
-// Routes mounted at /api/operator
-export const operatorBatchRoutes = Router();
-
-// An operator only ever sees their own batches (read from the token).
-operatorBatchRoutes.get("/batches", verifyToken, verifyOperator, getOperatorBatchesHandler);
-
-// One own batch - used by the edit form.
-operatorBatchRoutes.get("/batches/:id", verifyToken, verifyOperator, getOperatorBatchHandler);
-
-// Aggregation numbers for the operator dashboard.
-operatorBatchRoutes.get("/stats", verifyToken, verifyOperator, getOperatorStatsHandler);
 
 // Routes mounted at /api/admin/batches
 export const adminBatchRoutes = Router();

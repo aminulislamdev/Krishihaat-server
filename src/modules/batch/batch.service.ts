@@ -6,7 +6,6 @@ import {
   getOrdersByBatch,
   syncOrdersWithBatchStatus,
 } from "../order/order.service.js";
-import { getOperatorRevenue } from "../payment/payment.service.js";
 import { getUserByEmail } from "../user/user.service.js";
 import Batch from "./batch.model.js";
 
@@ -280,10 +279,9 @@ export const getBatchOrdersForOperator = async (operatorEmail: string, id: strin
   return { batch, orders, summary };
 };
 
-// Numbers for the operator dashboard cards.
-// The batch numbers come from one MongoDB aggregation pipeline,
-// the revenue from the payment module (VALID payments only).
-export const getOperatorStats = async (operatorEmail: string) => {
+// Batch numbers for the operator dashboard (one aggregation pipeline).
+// Revenue is added by the operator module.
+export const getOperatorBatchStats = async (operatorEmail: string) => {
   const [batchStats] = await Batch.aggregate([
     // 1. Only this operator's batches.
     { $match: { operatorEmail } },
@@ -299,14 +297,11 @@ export const getOperatorStats = async (operatorEmail: string) => {
     },
   ]);
 
-  const totalRevenue = await getOperatorRevenue(operatorEmail);
-
   // No batches yet -> zeros so the dashboard still renders.
   return {
     totalBatches: batchStats?.totalBatches ?? 0,
     openBatches: batchStats?.openBatches ?? 0,
     totalKgSold: batchStats?.totalKgSold ?? 0,
-    totalRevenue,
   };
 };
 
