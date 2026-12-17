@@ -158,7 +158,7 @@ Model: `modules/crop/crop.model.ts` - fields per docs/07: `name` (unique), `cate
 |---|---|---|---|---|---|
 | 3.1 | `GET /api/crops` | none | crop model | Public list returns ONLY `isActive: true` | ✅ |
 | 3.2 | `GET /api/admin/crops` | `verifyToken`, `verifyAdmin` | 3.1 | Admin list returns active AND inactive | ✅ |
-| 3.3 | `POST /api/crops` | `verifyToken`, `verifyAdmin` | 3.2 | Validate name (unique), category enum, image URL, season; default `isActive: true`; 409 on duplicate name | ⬜ |
+| 3.3 | `POST /api/crops` | `verifyToken`, `verifyAdmin` | 3.2 | Validate name (unique), category enum, image URL, season; default `isActive: true`; 409 on duplicate name | ✅ |
 | 3.4 | `PATCH /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.3 | Partial update; also used to Activate/Deactivate (`isActive`) | ⬜ |
 | 3.5 | `DELETE /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.4 | **BR-07**: if any batch uses it → 409 "This crop is used by existing batches. Deactivate it instead." | ⬜ |
 
@@ -476,6 +476,21 @@ Step: 3.2  GET /api/admin/crops
 - [x] No token checked (401)
 - [x] Wrong role checked (403 with a buyer token)
 - [x] Public GET /api/crops still excludes inactive crops
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 3.3 `POST /api/crops`
+
+```text
+Step: 3.3  POST /api/crops
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (201, isActive defaults to true)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] Invalid input checked (400 missing fields, 400 bad category)
+- [x] Duplicate name checked (409)
+- [x] New crop appears in the public GET /api/crops list
 - [x] No secrets in code or logs
 - [ ] User approved -> commit allowed
 ```
