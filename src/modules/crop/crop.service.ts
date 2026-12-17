@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { httpError } from "../../utils/httpError.js";
 import { countBatchesByCrop } from "../batch/batch.service.js";
 import Crop, { type CropCategory } from "./crop.model.js";
 
@@ -16,6 +17,14 @@ export const getAllCrops = async () => {
   return Crop.find({}).sort({ createdAt: -1 });
 };
 
+// Find one crop by id.
+// Used by the batch module before creating a batch (BR-01).
+export const getCropById = async (id: string) => {
+  if (!mongoose.isValidObjectId(id)) return null;
+
+  return Crop.findById(id);
+};
+
 // Shape of the data needed to create a crop.
 export type CropInput = {
   name: string;
@@ -27,14 +36,6 @@ export type CropInput = {
 
 // Fields an admin may change later - every field is optional.
 export type CropUpdateInput = Partial<CropInput> & { isActive?: boolean };
-
-// Create an Error that carries an HTTP status code,
-// so the central error handler answers with the right status.
-const httpError = (statusCode: number, message: string) => {
-  const error = new Error(message) as Error & { statusCode?: number };
-  error.statusCode = statusCode;
-  return error;
-};
 
 // MongoDB error code 11000 = the unique "name" index rejected the write.
 const throwDuplicateNameError = (error: unknown): never => {
