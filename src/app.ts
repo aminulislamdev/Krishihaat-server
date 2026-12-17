@@ -2,7 +2,9 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
-import { adminUserRoutes, userRoutes } from "./modules/user/user.routes.js";
+import { orderRoutes } from "./modules/order/order.routes.js";
+import { paymentRoutes } from "./modules/payment/payment.routes.js";
+import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
 
 export const app = express();
 
@@ -20,7 +22,10 @@ app.get("/", (req, res) => {
 
 // Feature modules (each module has model/service/controller/routes).
 app.use("/api/users", userRoutes);
+app.use("/api/user", userStatsRoutes);
 app.use("/api/admin", adminUserRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/payments", paymentRoutes);
 
 // Unknown route -> clean JSON 404 instead of an HTML error page.
 app.use((req, res) => {
