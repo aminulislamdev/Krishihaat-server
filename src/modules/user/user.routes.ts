@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { verifyAdmin } from "../../middlewares/verifyAdmin.js";
 import { verifyToken } from "../../middlewares/verifyToken.js";
+import { verifyUser } from "../../middlewares/verifyUser.js";
 import {
   getAllUsersHandler,
   getMyProfile,
+  getMyStatsHandler,
   updateMyProfile,
   verifyOperatorHandler,
 } from "./user.controller.js";
@@ -17,6 +19,12 @@ userRoutes.get("/me", verifyToken, getMyProfile);
 // Any logged-in user can update their own profile
 // (email and role are ignored by the controller).
 userRoutes.patch("/me", verifyToken, updateMyProfile);
+
+// Routes mounted at /api/user (singular) - the documented stats endpoint.
+export const userStatsRoutes = Router();
+
+// Buyers see their own dashboard numbers.
+userStatsRoutes.get("/stats", verifyToken, verifyUser, getMyStatsHandler);
 
 // Routes mounted at /api/admin (the user-management part)
 export const adminUserRoutes = Router();
