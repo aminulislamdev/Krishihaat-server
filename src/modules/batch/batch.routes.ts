@@ -9,6 +9,7 @@ import {
   getBatchesHandler,
   getOperatorBatchHandler,
   getOperatorBatchesHandler,
+  getOperatorStatsHandler,
   updateBatchHandler,
   updateBatchStatusHandler,
 } from "./batch.controller.js";
@@ -47,3 +48,6 @@ operatorBatchRoutes.get("/batches", verifyToken, verifyOperator, getOperatorBatc
 
 // One own batch - used by the edit form.
 operatorBatchRoutes.get("/batches/:id", verifyToken, verifyOperator, getOperatorBatchHandler);
+
+// Aggregation numbers for the operator dashboard.
+operatorBatchRoutes.get("/stats", verifyToken, verifyOperator, getOperatorStatsHandler);

@@ -7,6 +7,7 @@ import {
   getBatches,
   getOperatorBatchById,
   getOperatorBatches,
+  getOperatorStats,
   updateBatch,
   updateBatchStatus,
   type BatchUpdateInput,
@@ -344,6 +345,27 @@ export const getBatchOrdersHandler = async (
     }
 
     res.status(200).json({ success: true, message: "Batch orders fetched", data: result });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/operator/stats - numbers for the operator dashboard.
+export const getOperatorStatsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const stats = await getOperatorStats(email);
+
+    res.status(200).json({ success: true, message: "Stats fetched", data: stats });
   } catch (error) {
     next(error);
   }
