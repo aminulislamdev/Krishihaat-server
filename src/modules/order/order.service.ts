@@ -131,6 +131,26 @@ export const getOrdersByBatch = async (batchId: string) => {
   return Order.find({ batchId }).sort({ createdAt: -1 });
 };
 
+// Orders per month for the admin chart.
+// $year + $month group the orders into calendar months.
+export const getOrdersPerMonth = async () => {
+  const rows = await Order.aggregate([
+    {
+      $group: {
+        _id: { year: { $year: "$createdAt" }, month: { $month: "$createdAt" } },
+        orders: { $sum: 1 },
+      },
+    },
+    { $sort: { "_id.year": 1, "_id.month": 1 } },
+  ]);
+
+  // Turn { _id: { year, month }, orders } into { month: "2026-06", orders }.
+  return rows.map((row) => ({
+    month: `${row._id.year}-${String(row._id.month).padStart(2, "0")}`,
+    orders: row.orders,
+  }));
+};
+
 // What the buyer sends when placing a pre-order.
 export type OrderInput = {
   batchId: string;
