@@ -136,3 +136,14 @@ export const verifySessionForBuyer = async (sessionId: string, buyerEmail: strin
   // Return the fresh state.
   return getOrderById(orderId);
 };
+
+// Total money this operator has received (VALID payments only).
+// Used by the operator dashboard aggregation stats.
+export const getOperatorRevenue = async (operatorEmail: string) => {
+  const [result] = await Payment.aggregate([
+    { $match: { operatorEmail, status: "VALID" } },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+
+  return result?.total ?? 0;
+};
