@@ -1,0 +1,31 @@
+import cors from "cors";
+import express from "express";
+import { env } from "./config/env.js";
+import { errorHandler } from "./middlewares/errorHandler.js";
+import { adminUserRoutes, userRoutes } from "./modules/user/user.routes.js";
+
+export const app = express();
+
+// Allow only our Next.js client to call this API.
+// credentials: true lets the browser send cookies when needed.
+app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+
+// Parse incoming JSON request bodies.
+app.use(express.json());
+
+// Health check - used to confirm the server is alive.
+app.get("/", (req, res) => {
+  res.json({ ok: true });
+});
+
+// Feature modules (each module has model/service/controller/routes).
+app.use("/api/users", userRoutes);
+app.use("/api/admin", adminUserRoutes);
+
+// Unknown route -> clean JSON 404 instead of an HTML error page.
+app.use((req, res) => {
+  res.status(404).json({ success: false, message: "Route not found" });
+});
+
+// Must be registered last so it can catch every error.
+app.use(errorHandler);
