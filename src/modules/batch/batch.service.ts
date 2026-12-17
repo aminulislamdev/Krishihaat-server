@@ -309,3 +309,16 @@ export const getOperatorStats = async (operatorEmail: string) => {
     totalRevenue,
   };
 };
+
+// Reduce the available kg after a validated payment.
+// ONE atomic conditional update: MongoDB checks the condition and
+// subtracts in the same operation, so two buyers paying for the last
+// kg can never push availableKg below 0.
+// Returns null when there is not enough kg left.
+export const reduceAvailableKg = async (batchId: string, quantityKg: number) => {
+  return Batch.findOneAndUpdate(
+    { _id: batchId, status: "open", availableKg: { $gte: quantityKg } },
+    { $inc: { availableKg: -quantityKg } },
+    { returnDocument: "after" }
+  );
+};
