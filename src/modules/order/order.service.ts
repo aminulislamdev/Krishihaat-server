@@ -80,3 +80,13 @@ export const markOrderFailed = async (orderId: string) => {
     { returnDocument: "after" }
   );
 };
+
+// Count the orders of one batch that were confirmed or moved further.
+// The batch delete guard (BR-06) uses this: a batch with real buyers
+// must never be deleted. Cancelled/failed orders do not block deletion.
+export const countCommittedOrdersByBatch = async (batchId: string) => {
+  return Order.countDocuments({
+    batchId,
+    status: { $in: ["confirmed", "dispatched", "delivered"] },
+  });
+};
