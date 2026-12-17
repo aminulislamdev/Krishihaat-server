@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { getBuyerStats } from "../order/order.service.js";
 import User from "./user.model.js";
 
 // Only the profile fields we send to the client.
@@ -37,6 +38,10 @@ export const setOperatorVerified = async (id: string, isVerified: boolean) => {
     PROFILE_FIELDS
   );
 };
+
+// The dashboard stats are aggregated from orders, so we delegate
+// to the order service (service-to-service, never a model of another module).
+export const getMyStats = (email: string) => getBuyerStats(email);
 
 // List all users, optionally filtered by role.
 // Used by the admin "Manage Users" page.

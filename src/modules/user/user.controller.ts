@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import {
   getAllUsers,
+  getMyStats,
   getUserByEmail,
   getUserById,
   setOperatorVerified,
@@ -159,6 +160,27 @@ export const verifyOperatorHandler = async (
       message: isVerified ? "Operator verified" : "Operator unverified",
       data: updated,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/user/stats - numbers for the buyer dashboard cards.
+export const getMyStatsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const email = req.user?.email;
+    if (!email) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const stats = await getMyStats(email);
+
+    res.status(200).json({ success: true, message: "Stats fetched", data: stats });
   } catch (error) {
     next(error);
   }
