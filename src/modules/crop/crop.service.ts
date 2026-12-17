@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Crop, { type CropCategory } from "./crop.model.js";
 
 // Public list: only active crops are shown to buyers.
@@ -23,21 +24,46 @@ export type CropInput = {
   description?: string;
 };
 
+// Fields an admin may change later - every field is optional.
+export type CropUpdateInput = Partial<CropInput> & { isActive?: boolean };
+
+// MongoDB error code 11000 = the unique "name" index rejected the write.
+// We turn it into a friendly 409 error for the central error handler.
+const throwDuplicateNameError = (error: unknown): never => {
+  const mongoError = error as { code?: number };
+
+  if (mongoError.code === 11000) {
+    const conflict = new Error("A crop with this name already exists") as Error & {
+      statusCode?: number;
+    };
+    conflict.statusCode = 409;
+    throw conflict;
+  }
+
+  throw error; // anything else goes to the central error handler
+};
+
 // Create a new crop (admin only).
 export const createCrop = async (data: CropInput) => {
   try {
     return await Crop.create(data);
   } catch (error) {
-    // MongoDB error code 11000 = the unique "name" index rejected it.
-    const mongoError = error as { code?: number };
-    if (mongoError.code === 11000) {
-      const conflict = new Error("A crop with this name already exists") as Error & {
-        statusCode?: number;
-      };
-      conflict.statusCode = 409;
-      throw conflict;
-    }
+    throwDuplicateNameError(error);
+  }
+};
 
-    throw error; // anything else goes to the central error handler
+// Update one crop by id (admin only). Also used to activate/deactivate.
+// Returns null when the id is invalid or the crop does not exist.
+export const updateCrop = async (id: string, updates: CropUpdateInput) => {
+  if (!mongoose.isValidObjectId(id)) return null;
+
+  try {
+    return await Crop.findByIdAndUpdate(
+      id,
+      { $set: updates },
+      { returnDocument: "after", runValidators: true }
+    );
+  } catch (error) {
+    throwDuplicateNameError(error);
   }
 };
