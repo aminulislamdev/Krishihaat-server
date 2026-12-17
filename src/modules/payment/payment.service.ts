@@ -1,7 +1,13 @@
 import type Stripe from "stripe";
 import { env } from "../../config/env.js";
 import { getStripe } from "../../config/stripe.js";
-import { getOrderById, markOrderFailed, markOrderPaid } from "../order/order.service.js";
+import { reduceAvailableKg } from "../batch/batch.service.js";
+import {
+  getOrderById,
+  markOrderFailed,
+  markOrderPaid,
+  markOrderRefundPending,
+} from "../order/order.service.js";
 import Payment from "./payment.model.js";
 
 // Get the payment history of one buyer, newest first.
@@ -94,6 +100,16 @@ export const confirmPaidOrder = async (orderId: string, session: Stripe.Checkout
     operatorEmail: paidOrder.operatorEmail,
     cropName: paidOrder.cropName,
   });
+
+  // Challenge 4 - no overselling: ONE atomic conditional update.
+  // It returns null when another buyer already took the last kg.
+  const updatedBatch = await reduceAvailableKg(String(paidOrder.batchId), paidOrder.quantityKg ?? 0);
+
+  if (!updatedBatch) {
+    // The kg is gone. The payment is real, so the VALID record stays
+    // and the order is marked for a refund instead.
+    return markOrderRefundPending(String(paidOrder._id));
+  }
 
   return paidOrder;
 };
