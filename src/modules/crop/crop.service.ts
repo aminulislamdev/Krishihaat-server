@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { countBatchesByCrop } from "../batch/batch.service.js";
 import Crop, { type CropCategory } from "./crop.model.js";
 
 // Public list: only active crops are shown to buyers.
@@ -27,17 +28,20 @@ export type CropInput = {
 // Fields an admin may change later - every field is optional.
 export type CropUpdateInput = Partial<CropInput> & { isActive?: boolean };
 
+// Create an Error that carries an HTTP status code,
+// so the central error handler answers with the right status.
+const httpError = (statusCode: number, message: string) => {
+  const error = new Error(message) as Error & { statusCode?: number };
+  error.statusCode = statusCode;
+  return error;
+};
+
 // MongoDB error code 11000 = the unique "name" index rejected the write.
-// We turn it into a friendly 409 error for the central error handler.
 const throwDuplicateNameError = (error: unknown): never => {
   const mongoError = error as { code?: number };
 
   if (mongoError.code === 11000) {
-    const conflict = new Error("A crop with this name already exists") as Error & {
-      statusCode?: number;
-    };
-    conflict.statusCode = 409;
-    throw conflict;
+    throw httpError(409, "A crop with this name already exists");
   }
 
   throw error; // anything else goes to the central error handler
@@ -66,4 +70,22 @@ export const updateCrop = async (id: string, updates: CropUpdateInput) => {
   } catch (error) {
     throwDuplicateNameError(error);
   }
+};
+
+// Delete one crop by id (admin only).
+// Returns null when the id is invalid or the crop does not exist.
+export const deleteCrop = async (id: string) => {
+  if (!mongoose.isValidObjectId(id)) return null;
+
+  const crop = await Crop.findById(id);
+  if (!crop) return null;
+
+  // BR-07: a crop used by any batch can only be deactivated.
+  const usedByBatches = await countBatchesByCrop(id);
+  if (usedByBatches > 0) {
+    throw httpError(409, "This crop is used by existing batches. Deactivate it instead.");
+  }
+
+  await crop.deleteOne();
+  return crop;
 };

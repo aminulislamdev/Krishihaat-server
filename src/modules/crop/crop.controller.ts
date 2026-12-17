@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { CROP_CATEGORIES, isCropCategory } from "./crop.model.js";
 import {
   createCrop,
+  deleteCrop,
   getActiveCrops,
   getAllCrops,
   updateCrop,
@@ -156,6 +157,27 @@ export const updateCropHandler = async (
     }
 
     res.status(200).json({ success: true, message: "Crop updated", data: crop });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// DELETE /api/crops/:id - admin deletes a crop that no batch uses.
+export const deleteCropHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = String(req.params.id);
+
+    const crop = await deleteCrop(id);
+    if (!crop) {
+      res.status(404).json({ success: false, message: "Crop not found" });
+      return;
+    }
+
+    res.status(200).json({ success: true, message: "Crop deleted", data: crop });
   } catch (error) {
     next(error);
   }

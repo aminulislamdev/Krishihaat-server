@@ -3,6 +3,7 @@ import { verifyAdmin } from "../../middlewares/verifyAdmin.js";
 import { verifyToken } from "../../middlewares/verifyToken.js";
 import {
   createCropHandler,
+  deleteCropHandler,
   getAllCropsHandler,
   getCropsHandler,
   updateCropHandler,
@@ -19,6 +20,9 @@ cropRoutes.post("/", verifyToken, verifyAdmin, createCropHandler);
 
 // Admin: edit a crop or activate/deactivate it.
 cropRoutes.patch("/:id", verifyToken, verifyAdmin, updateCropHandler);
+
+// Admin: delete a crop - blocked with 409 while a batch uses it (BR-07).
+cropRoutes.delete("/:id", verifyToken, verifyAdmin, deleteCropHandler);
 
 // Routes mounted at /api/admin/crops
 export const adminCropRoutes = Router();
