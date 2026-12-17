@@ -90,3 +90,23 @@ export const countCommittedOrdersByBatch = async (batchId: string) => {
     status: { $in: ["confirmed", "dispatched", "delivered"] },
   });
 };
+
+// When the operator changes a batch status, its orders follow (BR-09).
+export const syncOrdersWithBatchStatus = async (
+  batchId: string,
+  batchStatus: "dispatched" | "delivered" | "cancelled"
+) => {
+  if (batchStatus === "dispatched") {
+    return Order.updateMany({ batchId, status: "confirmed" }, { $set: { status: "dispatched" } });
+  }
+
+  if (batchStatus === "delivered") {
+    return Order.updateMany({ batchId, status: "dispatched" }, { $set: { status: "delivered" } });
+  }
+
+  // Cancelled harvest: paid orders wait for their refund.
+  return Order.updateMany(
+    { batchId, status: "confirmed" },
+    { $set: { status: "cancelled", paymentStatus: "refund_pending" } }
+  );
+};
