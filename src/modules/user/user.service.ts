@@ -43,6 +43,35 @@ export const setOperatorVerified = async (id: string, isVerified: boolean) => {
 // to the order service (service-to-service, never a model of another module).
 export const getMyStats = (email: string) => getBuyerStats(email);
 
+// User counts for the admin dashboard (one aggregation).
+export const getUserCounts = async () => {
+  const [counts] = await User.aggregate([
+    {
+      $group: {
+        _id: null,
+        totalUsers: { $sum: 1 },
+        totalOperators: { $sum: { $cond: [{ $eq: ["$role", "operator"] }, 1, 0] } },
+        // Operators not verified yet (a missing isVerified counts as pending).
+        pendingOperators: {
+          $sum: {
+            $cond: [
+              { $and: [{ $eq: ["$role", "operator"] }, { $ne: ["$isVerified", true] }] },
+              1,
+              0,
+            ],
+          },
+        },
+      },
+    },
+  ]);
+
+  return {
+    totalUsers: counts?.totalUsers ?? 0,
+    totalOperators: counts?.totalOperators ?? 0,
+    pendingOperators: counts?.pendingOperators ?? 0,
+  };
+};
+
 // List all users, optionally filtered by role.
 // Used by the admin "Manage Users" page.
 export const getAllUsers = async (role?: string) => {
