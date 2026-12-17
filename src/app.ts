@@ -7,7 +7,8 @@ import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
 import { paymentRoutes, adminPaymentRoutes } from "./modules/payment/payment.routes.js";
 import { cropRoutes, adminCropRoutes } from "./modules/crop/crop.routes.js";
 import { adminRoutes } from "./modules/admin/admin.routes.js";
-import { batchRoutes, operatorBatchRoutes, adminBatchRoutes } from "./modules/batch/batch.routes.js";
+import { batchRoutes, adminBatchRoutes } from "./modules/batch/batch.routes.js";
+import { operatorRoutes } from "./modules/operator/operator.routes.js";
 import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
 
 export const app = express();
@@ -31,7 +32,7 @@ app.get("/", (req, res) => {
 // Feature modules (each module has model/service/controller/routes).
 app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
-app.use("/api/operator", operatorBatchRoutes);
+app.use("/api/operator", operatorRoutes);
 app.use("/api/admin/crops", adminCropRoutes);
 app.use("/api/admin/batches", adminBatchRoutes);
 app.use("/api/admin/payments", adminPaymentRoutes);
