@@ -159,8 +159,8 @@ Model: `modules/crop/crop.model.ts` - fields per docs/07: `name` (unique), `cate
 | 3.1 | `GET /api/crops` | none | crop model | Public list returns ONLY `isActive: true` | ✅ |
 | 3.2 | `GET /api/admin/crops` | `verifyToken`, `verifyAdmin` | 3.1 | Admin list returns active AND inactive | ✅ |
 | 3.3 | `POST /api/crops` | `verifyToken`, `verifyAdmin` | 3.2 | Validate name (unique), category enum, image URL, season; default `isActive: true`; 409 on duplicate name | ✅ |
-| 3.4 | `PATCH /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.3 | Partial update; also used to Activate/Deactivate (`isActive`) | ⬜ |
-| 3.5 | `DELETE /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.4 | **BR-07**: if any batch uses it → 409 "This crop is used by existing batches. Deactivate it instead." | ⬜ |
+| 3.4 | `PATCH /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.3 | Partial update; also used to Activate/Deactivate (`isActive`) | ✅ |
+| 3.5 | `DELETE /api/crops/:id` | `verifyToken`, `verifyAdmin` | 3.4 + batch model | **BR-07**: if any batch uses it → 409 "This crop is used by existing batches. Deactivate it instead." | ✅ |
 
 ### 3.2 Batch model + public reads
 
@@ -168,8 +168,8 @@ Model: `modules/batch/batch.model.ts` - fields per docs/07: `cropId`, `cropName`
 
 | Step | Method + Path | Middleware | Prerequisite | Key rules | Status |
 |---|---|---|---|---|---|
-| 3.6 | `GET /api/batches` | none | batch model | Only `status: 'open'`; see query spec below | ⬜ |
-| 3.7 | `GET /api/batches/:id` | none | 3.6 | Invalid/unknown id → 404 (never a cast crash) | ⬜ |
+| 3.6 | `GET /api/batches` | none | batch model | Only `status: 'open'`; see query spec below | ✅ |
+| 3.7 | `GET /api/batches/:id` | none | 3.6 | Invalid/unknown id → 404 (never a cast crash) | ✅ |
 
 `GET /api/batches` query spec (Challenge 1 + 3):
 
@@ -204,14 +204,14 @@ All routes use `verifyToken` + `verifyOperator` (write actions additionally requ
 
 | Step | Method + Path | Prerequisite | Key rules | Status |
 |---|---|---|---|---|
-| 5.1 | `POST /api/batches` | 3.5, 3.6 | **BR-01**: crop must be active; `harvestDate` in the future; all numbers positive; `operatorName/Email/farmName` from the token user; `status: 'open'`, `availableKg = totalKg` | ⬜ |
-| 5.2 | `GET /api/operator/batches` | 5.1 | Own batches only (`operatorEmail: req.user.email`); optional `status` filter | ⬜ |
-| 5.3 | `GET /api/operator/batches/:id` | 5.2 | Own batch only, else 404 | ⬜ |
-| 5.4 | `PATCH /api/batches/:id` | 5.3 | **BR-06**: only while `open`; `totalKg` ≥ sold kg (`totalKg - availableKg`); never accepts `operatorEmail` or `availableKg` from the client | ⬜ |
-| 5.5 | `DELETE /api/batches/:id` | 5.4 | **BR-06**: only if no confirmed orders (409 otherwise) | ⬜ |
-| 5.6 | `PATCH /api/batches/:id/status` | 5.5 | Status rules below; updates the batch AND its orders | ⬜ |
-| 5.7 | `GET /api/batches/:id/orders` | 5.3 | Ownership check first; buyer list (name, phone, district, address, kg, amount, order + payment status) + summary (orders, kg sold, kg left, revenue) | ⬜ |
-| 5.8 | `GET /api/operator/stats` | 5.6 | Aggregation (`$match` + `$group` + `$sum`): total batches, open batches, total kg sold, total revenue from VALID payments of own batches | ⬜ |
+| 5.1 | `POST /api/batches` | 3.5, 3.6 | **BR-01**: crop must be active; `harvestDate` in the future; all numbers positive; `operatorName/Email/farmName` from the token user; `status: 'open'`, `availableKg = totalKg` | ✅ |
+| 5.2 | `GET /api/operator/batches` | 5.1 | Own batches only (`operatorEmail: req.user.email`); optional `status` filter | ✅ |
+| 5.3 | `GET /api/operator/batches/:id` | 5.2 | Own batch only, else 404 | ✅ |
+| 5.4 | `PATCH /api/batches/:id` | 5.3 | **BR-06**: only while `open`; `totalKg` ≥ sold kg (`totalKg - availableKg`); never accepts `operatorEmail` or `availableKg` from the client | ✅ |
+| 5.5 | `DELETE /api/batches/:id` | 5.4 | **BR-06**: only if no confirmed orders (409 otherwise) | ✅ |
+| 5.6 | `PATCH /api/batches/:id/status` | 5.5 | Status rules below; updates the batch AND its orders | ✅ |
+| 5.7 | `GET /api/batches/:id/orders` | 5.3 | Ownership check first; buyer list (name, phone, district, address, kg, amount, order + payment status) + summary (orders, kg sold, kg left, revenue) | ✅ |
+| 5.8 | `GET /api/operator/stats` | 5.6 | Aggregation (`$match` + `$group` + `$sum`): total batches, open batches, total kg sold, total revenue from VALID payments of own batches | ✅ |
 
 Batch status rules (BR-09) - only these transitions are allowed:
 
@@ -231,7 +231,7 @@ Prerequisite: batches exist (5.1) so an order has real kg, price, delivery charg
 
 | Step | Method + Path | Middleware | Prerequisite | Key rules | Status |
 |---|---|---|---|---|---|
-| 4.1 | `POST /api/orders` | `verifyToken`, `verifyUser` | 5.1 | See order creation rules below; creates the order AND the Stripe Checkout session | ⬜ |
+| 4.1 | `POST /api/orders` | `verifyToken`, `verifyUser` | 5.1 | See order creation rules below; creates the order AND the Stripe Checkout session | ✅ |
 | 4.2 | `GET /api/orders/my?status=` | `verifyToken`, `verifyUser` | order model | Own orders only (`buyerEmail`) | ✅ |
 | 4.3 | `GET /api/orders/:id` | `verifyToken`, `verifyUser` | 4.2 | Own order only; same 404 for "missing" and "not yours" | ✅ |
 | 4.4 | `POST /api/payments/checkout` | `verifyToken`, `verifyUser` | 4.1 | Own pending/unpaid order only; returns `checkoutUrl` | ✅ |
@@ -257,15 +257,15 @@ Order creation rules (server-side, all re-checked):
 | 6.1 | Crop CRUD (`/api/crops`, `/api/admin/crops`) | `verifyToken`, `verifyAdmin` | §3 | See steps 3.2 - 3.5 | ⬜ |
 | 6.2 | `GET /api/admin/users?role=` | `verifyToken`, `verifyAdmin` | users | Role filter | ✅ |
 | 6.3 | `PATCH /api/admin/users/:id/verify` | `verifyToken`, `verifyAdmin` | 6.2 | Operator only | ✅ |
-| 6.4 | `GET /api/admin/batches?status=` | `verifyToken`, `verifyAdmin` | batch model | Read-only, all operators, status filter | ⬜ |
-| 6.5 | `GET /api/admin/payments?status=` | `verifyToken`, `verifyAdmin` | payments exist | All payment records, status filter, total valid revenue | ⬜ |
-| 6.6 | `GET /api/admin/stats` | `verifyToken`, `verifyAdmin` | 6.4, 6.5 | Aggregations: total users, total operators (+ pending verification), total batches, total revenue; plus chart data (e.g. revenue by crop category) | ⬜ |
+| 6.4 | `GET /api/admin/batches?status=` | `verifyToken`, `verifyAdmin` | batch model | Read-only, all operators, status filter | ✅ |
+| 6.5 | `GET /api/admin/payments?status=` | `verifyToken`, `verifyAdmin` | payments exist | All payment records, status filter, total valid revenue | ✅ |
+| 6.6 | `GET /api/admin/stats` | `verifyToken`, `verifyAdmin` | 6.4, 6.5 | Aggregations: total users, total operators (+ pending verification), total batches, total revenue; plus chart data (e.g. revenue by crop category) | ✅ |
 
 ---
 
 ## 8. Payment integration and callbacks (Stripe)
 
-> Implemented pieces: webhook, checkout session creation, verify endpoint. Remaining: atomic kg decrement once the batch model exists.
+> Implemented pieces: webhook, checkout session creation, verify endpoint, and the atomic `availableKg` decrement (Challenge 4).
 
 ### 8.1 Configuration
 
@@ -491,6 +491,269 @@ Step: 3.3  POST /api/crops
 - [x] Invalid input checked (400 missing fields, 400 bad category)
 - [x] Duplicate name checked (409)
 - [x] New crop appears in the public GET /api/crops list
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 3.4 `PATCH /api/crops/:id`
+
+```text
+Step: 3.4  PATCH /api/crops/:id
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, fields updated, deactivate keeps it in the admin list)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] Invalid id checked (404, no cast crash)
+- [x] Missing resource checked (404)
+- [x] Invalid input checked (400 bad category, 400 isActive, 400 empty body)
+- [x] Duplicate name checked (409)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 3.5 `DELETE /api/crops/:id`
+
+```text
+Step: 3.5  DELETE /api/crops/:id
+Note: BR-07 needs batch data, so batch.model.ts and a minimal
+      batch.service.ts (countBatchesByCrop) were created first.
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200 + document really removed)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] Invalid id checked (404, no cast crash)
+- [x] Missing resource checked (404)
+- [x] BR-07 checked (409 while a batch uses the crop)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 3.6 `GET /api/batches`
+
+```text
+Step: 3.6  GET /api/batches
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, only status 'open', default limit 9)
+- [x] Search checked (title + cropName, case-insensitive, regex escaped)
+- [x] Category and district filters checked
+- [x] Sort checked (price-asc, price-desc, harvest-soonest)
+- [x] Pagination checked (page/limit, total, totalPages, distinct pages)
+- [x] No token / role checks - not applicable, public endpoint
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 3.7 `GET /api/batches/:id`
+
+```text
+Step: 3.7  GET /api/batches/:id
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, open and dispatched batches both readable)
+- [x] Invalid id checked (404, no cast crash)
+- [x] Missing resource checked (404)
+- [x] No token / role checks - not applicable, public endpoint
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.1 `POST /api/batches`
+
+```text
+Step: 5.1  POST /api/batches
+Note: shared utils/httpError.ts created (now used by crop + batch
+      services) and crop.service.getCropById() added for BR-01.
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (201, operator fields from token, status open,
+      availableKg = totalKg, cropName/category copied)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 buyer, 403 unverified operator)
+- [x] Invalid input checked (400 missing fields, past date, negative price)
+- [x] BR-01 checked (400 inactive crop, 400 unknown crop)
+- [x] Field injection ignored (operatorEmail, farmName, availableKg, status)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.2 `GET /api/operator/batches`
+
+```text
+Step: 5.2  GET /api/operator/batches
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, only the token operator's batches)
+- [x] Cross-operator isolation checked (operator B never sees A's batches)
+- [x] Optional ?status= filter checked
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.3 `GET /api/operator/batches/:id`
+
+```text
+Step: 5.3  GET /api/operator/batches/:id
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200 for the owner)
+- [x] Ownership checked (another operator gets 404, not the batch)
+- [x] Invalid id checked (404, no cast crash)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.4 `PATCH /api/batches/:id`
+
+```text
+Step: 5.4  PATCH /api/batches/:id
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, title/price updated)
+- [x] Ownership checked (another operator gets 404)
+- [x] BR-06 checked (400 on a dispatched batch, 400 when totalKg < sold kg)
+- [x] availableKg recalculated (totalKg 150 with 30 sold -> availableKg 120)
+- [x] Invalid input checked (400 past date, 400 negative price, 400 empty body)
+- [x] Whitelist checked (status/operatorEmail/cropId ignored -> 400 Nothing to update)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.5 `DELETE /api/batches/:id`
+
+```text
+Step: 5.5  DELETE /api/batches/:id
+Note: the guard counts orders in confirmed, dispatched or delivered
+      state (not only "confirmed"), so a delivered batch is never deletable.
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200 + document really removed)
+- [x] Ownership checked (another operator gets 404)
+- [x] Invalid id checked (404)
+- [x] BR-06 checked (409 with a confirmed order, 409 with a delivered order)
+- [x] Non-blocking orders (pending, failed) allow deletion
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.6 `PATCH /api/batches/:id/status`
+
+```text
+Step: 5.6  PATCH /api/batches/:id/status
+- [x] npx tsc --noEmit passes
+- [x] BR-09 transitions checked (open->dispatched, dispatched->delivered,
+      open->cancelled)
+- [x] Orders followed the batch (confirmed->dispatched, dispatched->delivered,
+      confirmed->cancelled + refund_pending)
+- [x] Forbidden transitions checked (dispatch twice, delivered->anything,
+      dispatched->cancelled) -> 400
+- [x] Invalid target checked (status "open") -> 400
+- [x] Ownership checked (another operator gets 404)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.7 `GET /api/batches/:id/orders`
+
+```text
+Step: 5.7  GET /api/batches/:id/orders
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, 3 orders returned for the owner)
+- [x] Summary correct (orders 3, kg sold 30, kg left 70, revenue 3720 = paid only)
+- [x] Ownership checked (operator B gets 404)
+- [x] Invalid id checked (404)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 5.8 `GET /api/operator/stats`
+
+```text
+Step: 5.8  GET /api/operator/stats
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200)
+- [x] Aggregation numbers correct (batches 3, open 2, kg sold 80, revenue 1500)
+- [x] Revenue counts VALID payments only (FAILED excluded, other operator excluded)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 4.1 `POST /api/orders`
+
+```text
+Step: 4.1  POST /api/orders
+Note: the Stripe session call was stubbed in the temp check (no real key
+      available); everything else ran against the real database and app.
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (201, order saved, checkout URL returned)
+- [x] Server-calculated total checked (1260) and injected values ignored
+- [x] Buyer identity from token, batch snapshot copied, tranId generated
+- [x] BR-02 checked (400 dispatched batch, 400 harvest date passed)
+- [x] BR-03 checked (400 non-integer, 400 below minOrderKg, 400 above availableKg)
+- [x] Missing resource checked (404 unknown batch)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with an operator token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - Challenge 4 (atomic kg decrement)
+
+```text
+Step: Challenge 4  no overselling inside confirmPaidOrder
+- [x] npx tsc --noEmit passes
+- [x] Two parallel signed webhooks for the last kg -> exactly one confirmed
+- [x] availableKg never negative (10 available, two 8 kg orders -> 2 left)
+- [x] Losing order cancelled/refund_pending with its VALID record kept
+- [x] Replayed webhook does not decrement twice
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 6.4 `GET /api/admin/batches`
+
+```text
+Step: 6.4  GET /api/admin/batches?status=
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, all operators, all statuses)
+- [x] Status filter checked (?status=dispatched returns only dispatched)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 6.5 `GET /api/admin/payments`
+
+```text
+Step: 6.5  GET /api/admin/payments?status=
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200, all records)
+- [x] totalValidRevenue matches an independent sum (VALID only)
+- [x] Status filter checked (?status=FAILED) and revenue stays filter-independent
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
+- [x] No secrets in code or logs
+- [ ] User approved -> commit allowed
+```
+
+### Completed checkpoint - 6.6 `GET /api/admin/stats`
+
+```text
+Step: 6.6  GET /api/admin/stats
+- [x] npx tsc --noEmit passes
+- [x] Happy path checked (200)
+- [x] totalUsers / totalOperators / pendingOperators match independent counts
+- [x] totalBatches and totalRevenue match independent counts
+- [x] Chart data checked (orders per month, sum equals all orders, months sorted)
+- [x] No token checked (401)
+- [x] Wrong role checked (403 with a buyer token)
 - [x] No secrets in code or logs
 - [ ] User approved -> commit allowed
 ```
