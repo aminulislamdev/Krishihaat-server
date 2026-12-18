@@ -29,6 +29,11 @@ app.get("/", (req, res) => {
   res.json({ ok: true });
 });
 
+// Same liveness check on the documented API path (docs #8).
+app.get("/api/health", (req, res) => {
+  res.status(200).json({ ok: true });
+});
+
 // Feature modules (each module has model/service/controller/routes).
 app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
