@@ -7,6 +7,7 @@ import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
 import { paymentRoutes, adminPaymentRoutes } from "./modules/payment/payment.routes.js";
 import { cropRoutes, adminCropRoutes } from "./modules/crop/crop.routes.js";
 import { adminRoutes } from "./modules/admin/admin.routes.js";
+import { aiRoutes } from "./modules/ai/ai.routes.js";
 import { batchRoutes, adminBatchRoutes } from "./modules/batch/batch.routes.js";
 import { operatorRoutes } from "./modules/operator/operator.routes.js";
 import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
@@ -47,6 +48,7 @@ app.use("/api/user", userStatsRoutes);
 app.use("/api/admin", adminUserRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/ai", aiRoutes);
 
 // Unknown route -> clean JSON 404 instead of an HTML error page.
 app.use((req, res) => {

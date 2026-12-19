@@ -16,6 +16,7 @@ type Env = {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_CURRENCY: string;
   GEMINI_API_KEY?: string;
+  GEMINI_API_MODEL: string;
 };
 
 // These are the env vars the foundation really needs to boot.
@@ -56,4 +57,7 @@ export const env: Env = {
   STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
   STRIPE_CURRENCY: process.env.STRIPE_CURRENCY || "usd",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  // Configurable per environment. The fallback is a current flash model
+  // documented by the installed @google/genai SDK.
+  GEMINI_API_MODEL: process.env.GEMINI_API_MODEL || "gemini-3.8-flash",
 };
