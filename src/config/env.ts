@@ -17,6 +17,7 @@ type Env = {
   STRIPE_CURRENCY: string;
   GEMINI_API_KEY?: string;
   GEMINI_API_MODEL: string;
+  IMGBB_API_KEY?: string;
 };
 
 // These are the env vars the foundation really needs to boot.
@@ -60,4 +61,6 @@ export const env: Env = {
   // Configurable per environment. The fallback is a current flash model
   // documented by the installed @google/genai SDK.
   GEMINI_API_MODEL: process.env.GEMINI_API_MODEL || "gemini-3.8-flash",
+  // Server-only: the browser uploads to our API, never to ImgBB directly.
+  IMGBB_API_KEY: process.env.IMGBB_API_KEY,
 };
