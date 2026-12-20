@@ -53,7 +53,9 @@ export const env: Env = {
   BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET as string,
   BETTER_AUTH_URL: process.env.BETTER_AUTH_URL as string,
   JWT_SECRET: process.env.JWT_SECRET as string,
-  CLIENT_URL: process.env.CLIENT_URL as string,
+  // Trim a trailing slash: browser origins and Stripe URLs have none,
+  // and a mismatch would silently break CORS or the checkout redirect.
+  CLIENT_URL: (process.env.CLIENT_URL ?? "").replace(/\/$/, ""),
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
   STRIPE_CURRENCY: process.env.STRIPE_CURRENCY?.toLowerCase() || "bdt",

@@ -22,6 +22,8 @@ import { uploadRoutes } from "./modules/upload/upload.routes.js";
 export const app = express();
 
 // Allow only our Next.js client to call this API.
+// CLIENT_URL is normalized in env.ts (no trailing slash), and in production
+// it must be the deployed web origin: https://krishihaat-c.vercel.app
 // credentials: true lets the browser send cookies when needed.
 app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
 

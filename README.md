@@ -213,11 +213,32 @@ Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the serv
 
 ## Deployment
 
+Production: **https://krishi-s.vercel.app** (API) and **https://krishihaat-c.vercel.app** (web).
+
 - Requires Node.js 20+ and outbound access to MongoDB Atlas, Stripe and Gemini.
-- Set every environment variable on the host, including `CLIENT_URL` pointing at the deployed web app.
-- Build with `npm ci && npm run build`, then start with `npm start`.
-- Any Node host works (Render, Railway, a VPS). For Vercel, add a serverless entry that exports the Express app, because `src/server.ts` calls `app.listen` and the repo has no `vercel.json`.
-- Add the deployed web domain to `CLIENT_URL` and register the public webhook URL with Stripe.
+- Any Node host works (Vercel, Render, Railway, a VPS). Build with `npm ci && npm run build`, then start with `npm start`.
+- For Vercel, add a serverless entry that exports the Express app if the project preset does not already do that. `src/server.ts` calls `app.listen`, and the repo has no `vercel.json`.
+
+Vercel environment variables for the API project (values, not secrets, are shown):
+
+| Variable | Value / source |
+|---|---|
+| `PORT` | Port the host expects, for example `8000` |
+| `MONGODB_URI` | Atlas connection string (secret) |
+| `JWT_SECRET` | Secret, identical to the web project |
+| `BETTER_AUTH_SECRET` | Secret, identical to the web project |
+| `BETTER_AUTH_URL` | `https://krishihaat-c.vercel.app` |
+| `CLIENT_URL` | `https://krishihaat-c.vercel.app` |
+| `STRIPE_SECRET_KEY` | Stripe secret key |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret of `https://krishi-s.vercel.app/api/payments/webhook` |
+| `STRIPE_CURRENCY` | `bdt` |
+| `GEMINI_API_KEY` | Gemini key |
+| `GEMINI_API_MODEL` | Optional, defaults to `gemini-3.8-flash` |
+| `IMGBB_API_KEY` | ImgBB key (a valid one is required for uploads) |
+
+The local `API/.env` keeps localhost values for development. Vercel uses its own dashboard values, so the two never conflict.
+
+Manual steps: allow Vercel in Atlas network access, register the webhook URL with Stripe, and redeploy after changing env values.
 
 ## Known limitations
 
