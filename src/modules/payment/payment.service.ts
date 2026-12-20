@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { env } from "../../config/env.js";
 import { getStripe } from "../../config/stripe.js";
+import { httpError } from "../../utils/httpError.js";
 import { reduceAvailableKg } from "../batch/batch.service.js";
 import {
   getOrderById,
@@ -31,7 +32,8 @@ export const createCheckoutSession = async (orderId: string, buyerEmail: string)
   if (!order || order.buyerEmail !== buyerEmail) return null;
 
   if (order.status !== "pending" || order.paymentStatus !== "unpaid") {
-    throw new Error("This order is not waiting for payment");
+    // A real client error, not a server crash: the order is already handled.
+    throw httpError(400, "This order is not waiting for payment");
   }
 
   const session = await getStripe().checkout.sessions.create({
