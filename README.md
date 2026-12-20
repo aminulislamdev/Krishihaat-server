@@ -81,7 +81,7 @@ Only variables the API actually reads are listed. Values are examples, not real 
 | `CLIENT_URL` | Yes | The only origin allowed by CORS |
 | `STRIPE_SECRET_KEY` | Payments | Stripe secret key (test mode locally) |
 | `STRIPE_WEBHOOK_SECRET` | Webhook | Signing secret of the webhook endpoint |
-| `STRIPE_CURRENCY` | No | Checkout currency, defaults to `usd` |
+| `STRIPE_CURRENCY` | No | Checkout currency, defaults to `bdt`. Every price and order total is BDT. |
 | `GEMINI_API_KEY` | AI | Server-only Gemini key |
 | `GEMINI_API_MODEL` | No | Gemini model, defaults to `gemini-3.8-flash` |
 | `IMGBB_API_KEY` | Uploads | Server-only ImgBB key used by `POST /api/uploads/image` |
@@ -195,11 +195,11 @@ Code lives in `src/modules/ai`.
 ## Stripe payment and webhook setup
 
 1. Add `STRIPE_SECRET_KEY` to `API/.env`.
-2. Create a webhook endpoint pointing at `<API_URL>/api/payments/webhook` for `checkout.session.completed` (and the failure events) in the Stripe dashboard, then copy its signing secret to `STRIPE_WEBHOOK_SECRET`.
+2. Create a webhook endpoint pointing at `<API_URL>/api/payments/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`. Copy its signing secret to `STRIPE_WEBHOOK_SECRET`.
 3. Locally, forward events with `stripe listen --forward-to localhost:8000/api/payments/webhook`.
 4. Checkout redirects to `CLIENT_URL/payment/success?session_id=...` and `CLIENT_URL/payment/cancel?order_id=...`.
 
-Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the server opens a Checkout Session, and the webhook or the success-page verify call confirms it. Confirmation is idempotent and matches amount, currency and order reference before setting `confirmed`/`paid`, writing a `VALID` payment and reducing `availableKg` with one atomic conditional update.
+Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the server opens a Checkout Session, and the webhook or the success-page verify call confirms it. Confirmation is idempotent, matches the charged amount with the stored total, then sets `confirmed`/`paid`, writes a `VALID` payment and reduces `availableKg` with one atomic conditional update. Expired sessions close the order as `failed` with a CANCELLED record; failed delayed payments write a FAILED record.
 
 `config/stripe.ts` creates the client lazily so the API still boots without Stripe keys.
 
@@ -223,7 +223,7 @@ Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the serv
 
 - No automated tests.
 - No rate limiting or `helmet` headers (listed as optional hardening in the docs).
-- Stripe does not support BDT, so the charged currency comes from `STRIPE_CURRENCY` while amounts are stored as BDT values.
+- Checkout charges BDT, matching the stored totals. `STRIPE_CURRENCY` must stay `bdt`; the API refuses to create a Checkout session in any other currency.
 - Stripe upstream errors surface as `500`; only the AI endpoints map to `502`.
 - The legacy `@google/generative-ai` package is still installed but unused (the code uses `@google/genai`).
 - Admin accounts must be provisioned manually; there is no admin registration.

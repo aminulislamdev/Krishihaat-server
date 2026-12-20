@@ -99,7 +99,7 @@ Next-role middleware order: `verifyToken` first, then exactly ONE role guard.
 | `BETTER_AUTH_URL` | BetterAuth | yes |
 | `STRIPE_SECRET_KEY` | Stripe Checkout | when testing payments |
 | `STRIPE_WEBHOOK_SECRET` | webhook signature check | when testing webhooks |
-| `STRIPE_CURRENCY` | checkout currency (default `usd`) | optional |
+| `STRIPE_CURRENCY` | checkout currency (must be `bdt`; every price is BDT) | optional, defaults to `bdt` |
 | `GEMINI_API_KEY` | AI module only (server-side) | when building AI |
 | `IMGBB_API_KEY` | image uploads (client helpers) | optional |
 
@@ -343,7 +343,7 @@ Never read `availableKg`, subtract in JavaScript and save it back.
 | `/payment/cancel?order_id=` | - | "Nothing was charged" + retry button |
 | `/payment/fail` | - | "Nothing was charged" + back to batch |
 
-Currency note: Stripe does not support BDT. `STRIPE_CURRENCY` is configurable (default `usd`).
+Currency note: Stripe Checkout charges BDT, the currency of every stored total. `STRIPE_CURRENCY` must be `bdt`, and the API refuses to create a session in another currency.
 
 ---
 
