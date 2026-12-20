@@ -127,10 +127,17 @@ export const stripeWebhookHandler = async (req: Request, res: Response): Promise
   }
 
   try {
-    if (event.type === "checkout.session.completed") {
+    // A Checkout session can finish as a paid payment or, for delayed
+    // methods (bank transfer, ...), succeed later.
+    if (
+      event.type === "checkout.session.completed" ||
+      event.type === "checkout.session.async_payment_succeeded"
+    ) {
       const session = event.data.object;
 
       // payment_status "paid" means the money really was collected.
+      // A delayed method is "unpaid" here and gets confirmed by the
+      // async_payment_succeeded event above.
       if (session.payment_status === "paid" && session.metadata?.orderId) {
         await confirmPaidOrder(session.metadata.orderId, session);
       }
@@ -140,13 +147,23 @@ export const stripeWebhookHandler = async (req: Request, res: Response): Promise
       if (session.metadata?.orderId) {
         await failPayment(session.metadata.orderId, "CANCELLED");
       }
+    } else if (event.type === "checkout.session.async_payment_failed") {
+      // A delayed payment method failed after checkout closed.
+      const session = event.data.object;
+      if (session.metadata?.orderId) {
+        await failPayment(session.metadata.orderId, "FAILED");
+      }
     }
     // Other event types are ignored on purpose.
 
     // Answer 200 quickly so Stripe stops retrying.
     res.status(200).json({ received: true });
-  } catch {
-    // A 500 tells Stripe to retry the webhook later.
+  } catch (error) {
+    // Log the reason for the developer, then tell Stripe to retry later.
+    console.error(
+      "Stripe webhook handling failed:",
+      error instanceof Error ? error.message : error
+    );
     res.status(500).json({ success: false, message: "Webhook handling failed" });
   }
 };

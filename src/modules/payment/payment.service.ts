@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import type Stripe from "stripe";
 import { env } from "../../config/env.js";
 import { getStripe } from "../../config/stripe.js";
@@ -36,6 +37,12 @@ export const createCheckoutSession = async (orderId: string, buyerEmail: string)
     throw httpError(400, "This order is not waiting for payment");
   }
 
+  // Every order total in KrishiHaat is in BDT. Charging it in another
+  // currency would turn ৳1,000 into $1,000, so refuse instead of guessing.
+  if (env.STRIPE_CURRENCY !== "bdt") {
+    throw httpError(500, "STRIPE_CURRENCY must be bdt because order totals are in BDT");
+  }
+
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
     customer_email: order.buyerEmail,
@@ -44,7 +51,8 @@ export const createCheckoutSession = async (orderId: string, buyerEmail: string)
         quantity: 1,
         price_data: {
           currency: env.STRIPE_CURRENCY,
-          // Stripe amounts use the smallest currency unit (cents / paisa).
+          // BDT has two decimals (paisa), so Stripe wants the amount
+          // multiplied by 100: ৳1,000 -> 100000.
           unit_amount: Math.round(order.totalAmount * 100),
           product_data: {
             name: order.batchTitle,
@@ -118,8 +126,14 @@ export const confirmPaidOrder = async (orderId: string, session: Stripe.Checkout
 
 // Record a failed or cancelled payment attempt.
 export const failPayment = async (orderId: string, status: "FAILED" | "CANCELLED") => {
+  // The id comes from webhook metadata, outside our control. A malformed
+  // value must not throw a cast error (Stripe would retry forever).
+  if (!mongoose.isValidObjectId(orderId)) return;
+
+  // The conditional update makes this idempotent: a duplicate event,
+  // or one for an already paid order, changes nothing and writes no record.
   const failedOrder = await markOrderFailed(orderId);
-  if (!failedOrder) return; // the order was not pending anymore
+  if (!failedOrder) return;
 
   await Payment.create({
     orderId: failedOrder._id,

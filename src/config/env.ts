@@ -56,7 +56,7 @@ export const env: Env = {
   CLIENT_URL: process.env.CLIENT_URL as string,
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
-  STRIPE_CURRENCY: process.env.STRIPE_CURRENCY || "usd",
+  STRIPE_CURRENCY: process.env.STRIPE_CURRENCY?.toLowerCase() || "bdt",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
   // Configurable per environment. The fallback is a current flash model
   // documented by the installed @google/genai SDK.
