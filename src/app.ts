@@ -1,3 +1,8 @@
+/// <reference path="./types/express.d.ts" />
+// The reference above is explicit on purpose: the Request.user declaration
+// must be part of every build, even one that type-checks from the entry file
+// instead of the tsconfig "include" (as Vercel does).
+
 import cors from "cors";
 import express from "express";
 import { env } from "./config/env.js";
@@ -57,3 +62,5 @@ app.use((req, res) => {
 
 // Must be registered last so it can catch every error.
 app.use(errorHandler);
+
+export default app;
