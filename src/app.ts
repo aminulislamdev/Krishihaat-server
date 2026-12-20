@@ -6,6 +6,7 @@
 import cors from "cors";
 import express from "express";
 import { env } from "./config/env.js";
+import { ensureDatabase } from "./middlewares/ensureDatabase.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import { orderRoutes } from "./modules/order/order.routes.js";
 import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
@@ -16,6 +17,7 @@ import { aiRoutes } from "./modules/ai/ai.routes.js";
 import { batchRoutes, adminBatchRoutes } from "./modules/batch/batch.routes.js";
 import { operatorRoutes } from "./modules/operator/operator.routes.js";
 import { adminUserRoutes, userRoutes, userStatsRoutes } from "./modules/user/user.routes.js";
+import { uploadRoutes } from "./modules/upload/upload.routes.js";
 
 export const app = express();
 
@@ -25,7 +27,17 @@ app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
 
 // Stripe needs the RAW request body to verify the webhook signature,
 // so this one route must be registered BEFORE express.json().
-app.post("/api/payments/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
+// It also touches the database, so the connection guard runs first.
+app.post(
+  "/api/payments/webhook",
+  express.raw({ type: "application/json" }),
+  ensureDatabase,
+  stripeWebhookHandler
+);
+
+// Image uploads arrive as base64 JSON, so this route needs a bigger limit
+// than the rest of the API. Registered before the default parser.
+app.use("/api/uploads", express.json({ limit: "8mb" }), ensureDatabase, uploadRoutes);
 
 // Parse incoming JSON request bodies.
 app.use(express.json());
@@ -39,6 +51,10 @@ app.get("/", (req, res) => {
 app.get("/api/health", (req, res) => {
   res.status(200).json({ ok: true });
 });
+
+// Every route below reads or writes MongoDB. On a serverless cold start no
+// connection exists yet, so this guarantees one before any query runs.
+app.use("/api", ensureDatabase);
 
 // Feature modules (each module has model/service/controller/routes).
 app.use("/api/crops", cropRoutes);
