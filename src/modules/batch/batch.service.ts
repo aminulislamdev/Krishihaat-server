@@ -35,6 +35,7 @@ const escapeRegex = (text: string) => {
 // Sort options the client may ask for (a whitelist - raw input is never
 // passed to sort()). Field value 1 = ascending, -1 = descending.
 const SORT_OPTIONS: Record<string, Record<string, 1 | -1>> = {
+  newest: { createdAt: -1 },
   "price-asc": { pricePerKg: 1 },
   "price-desc": { pricePerKg: -1 },
   "harvest-soonest": { harvestDate: 1 },
@@ -60,7 +61,8 @@ export const getBatches = async (query: BatchQuery) => {
   if (category) filter.category = category;
   if (district) filter.district = district;
 
-  const sortBy = SORT_OPTIONS[sort ?? ""] ?? SORT_OPTIONS["harvest-soonest"];
+  // No sort chosen -> newest first, so freshly listed harvests lead.
+  const sortBy = SORT_OPTIONS[sort ?? ""] ?? SORT_OPTIONS.newest;
 
   // Count and page are independent, so they run in parallel.
   const [batches, total] = await Promise.all([
