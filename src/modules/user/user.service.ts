@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { paginationMeta } from "../../utils/query.js";
 import { getBuyerStats } from "../order/order.service.js";
 import User from "./user.model.js";
 
@@ -72,17 +73,24 @@ export const getUserCounts = async () => {
   };
 };
 
-// List all users, optionally filtered by role.
+// One page of users, optionally filtered by role.
 // Used by the admin "Manage Users" page.
-export const getAllUsers = async (role?: string) => {
+export const getAllUsers = async (role?: string, page = 1, limit = 10) => {
   // Build the filter step by step so it stays easy to read.
   const filter: Record<string, string> = {};
   if (role) {
     filter.role = role;
   }
 
-  // Select only profile fields - auth internals stay on the server.
-  return User.find(filter)
-    .select("name email image role district isVerified farmName phone createdAt")
-    .sort({ createdAt: -1 });
+  const [users, total] = await Promise.all([
+    // Select only profile fields - auth internals stay on the server.
+    User.find(filter)
+      .select("name email image role district isVerified farmName phone createdAt")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    User.countDocuments(filter),
+  ]);
+
+  return { users, ...paginationMeta(total, page, limit) };
 };

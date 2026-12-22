@@ -22,6 +22,14 @@ const batchSchema = new mongoose.Schema({
   totalKg: { type: Number, required: true },
   // Starts equal to totalKg and goes down after each valid payment.
   availableKg: { type: Number, required: true },
+  // Idempotency ledger of the payment flow: an order id is pushed in the
+  // SAME atomic update that subtracts its kg, so a retried webhook can never
+  // decrement twice. Hidden from every API response.
+  stockDeductedOrderIds: {
+    type: [mongoose.Schema.Types.ObjectId],
+    default: [],
+    select: false,
+  },
   pricePerKg: { type: Number, required: true },
   minOrderKg: { type: Number, required: true },
   deliveryCharge: { type: Number, required: true },

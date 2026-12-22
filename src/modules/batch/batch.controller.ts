@@ -1,10 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
+import { parseEnum, parsePagination } from "../../utils/query.js";
+import { BATCH_STATUSES } from "./batch.model.js";
 import {
   createBatch,
   deleteBatch,
   getAdminBatches,
-  getBatchById,
   getBatchOrdersForOperator,
+  getPublicBatchById,
   getBatches,
   updateBatch,
   updateBatchStatus,
@@ -24,10 +26,10 @@ export const getBatchesHandler = async (
     // so we only use them when they are plain strings.
     const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-    // page starts at 1, limit defaults to 9 and is capped at 50
-    // so one request can never load the whole collection.
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(50, Number(req.query.limit) || 9);
+    // Invalid page/limit values are rejected with a 400 (never silently
+    // coerced), and limit is capped at 50 so one request cannot load
+    // the whole collection.
+    const { page, limit } = parsePagination(req.query, { limit: 9 });
 
     const result = await getBatches({
       search: text(req.query.search),
@@ -54,7 +56,7 @@ export const getBatchHandler = async (
     // Express 5 types params as string | string[], so we normalize it.
     const id = String(req.params.id);
 
-    const batch = await getBatchById(id);
+    const batch = await getPublicBatchById(id);
     if (!batch) {
       // Same 404 for "invalid id" and "not found" - no internal details leak.
       res.status(404).json({ success: false, message: "Batch not found" });
@@ -283,8 +285,9 @@ export const getBatchOrdersHandler = async (
     }
 
     const id = String(req.params.id);
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const result = await getBatchOrdersForOperator(email, id);
+    const result = await getBatchOrdersForOperator(email, id, page, limit);
     if (!result) {
       res.status(404).json({ success: false, message: "Batch not found" });
       return;
@@ -303,12 +306,13 @@ export const getAdminBatchesHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    // Optional ?status= filter.
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    // Optional ?status= filter, validated against the batch enum.
+    const status = parseEnum(req.query.status, BATCH_STATUSES, "status");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const batches = await getAdminBatches(status);
+    const result = await getAdminBatches(status, page, limit);
 
-    res.status(200).json({ success: true, message: "Batches fetched", data: batches });
+    res.status(200).json({ success: true, message: "Batches fetched", data: result });
   } catch (error) {
     next(error);
   }

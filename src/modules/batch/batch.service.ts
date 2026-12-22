@@ -1,9 +1,11 @@
 import mongoose from "mongoose";
 import { httpError } from "../../utils/httpError.js";
+import { paginationMeta } from "../../utils/query.js";
 import { getCropById } from "../crop/crop.service.js";
 import {
   countCommittedOrdersByBatch,
   getOrdersByBatch,
+  getPaidRevenueByBatch,
   syncOrdersWithBatchStatus,
 } from "../order/order.service.js";
 import { getUserByEmail } from "../user/user.service.js";
@@ -15,6 +17,12 @@ import Batch from "./batch.model.js";
 export const countBatchesByCrop = async (cropId: string) => {
   return Batch.countDocuments({ cropId });
 };
+
+// Fields the public marketplace may see. operatorEmail is private, and
+// __v / the stock ledger must never leave the server.
+// Operator and admin endpoints keep returning the full documents.
+export const PUBLIC_BATCH_FIELDS =
+  "_id cropId cropName category title description image district harvestDate totalKg availableKg pricePerKg minOrderKg deliveryCharge status operatorName farmName createdAt";
 
 // The filters the public list accepts.
 export type BatchQuery = {
@@ -67,6 +75,8 @@ export const getBatches = async (query: BatchQuery) => {
   // Count and page are independent, so they run in parallel.
   const [batches, total] = await Promise.all([
     Batch.find(filter)
+      // Public endpoint: never return operatorEmail or internal fields.
+      .select(PUBLIC_BATCH_FIELDS)
       .sort(sortBy)
       .skip((page - 1) * limit)
       .limit(limit),
@@ -76,14 +86,22 @@ export const getBatches = async (query: BatchQuery) => {
   return { batches, total, page, totalPages: Math.ceil(total / limit) };
 };
 
-// One batch by id (public details page).
-// Returns null for an invalid id or a missing batch, so the
-// controller can answer with one clean 404.
+// One batch by id, full document.
+// Used internally (order creation copies operatorEmail and prices),
+// and by the public controller only through getPublicBatchById below.
+// Returns null for an invalid id or a missing batch.
 export const getBatchById = async (id: string) => {
   // A malformed id would make Mongoose throw a cast error.
   if (!mongoose.isValidObjectId(id)) return null;
 
   return Batch.findById(id);
+};
+
+// Public details page: the same check without the private fields.
+export const getPublicBatchById = async (id: string) => {
+  if (!mongoose.isValidObjectId(id)) return null;
+
+  return Batch.findById(id).select(PUBLIC_BATCH_FIELDS);
 };
 
 // Shape of the data a verified operator sends to create a batch.
@@ -128,18 +146,31 @@ export const createBatch = async (data: BatchInput, operatorEmail: string) => {
   });
 };
 
-// The logged-in operator's own batches (dashboard list).
+// One page of the logged-in operator's own batches (dashboard list).
 // The email comes from the token, so one operator can never
 // see another operator's batches.
-export const getOperatorBatches = async (operatorEmail: string, status?: string) => {
+export const getOperatorBatches = async (
+  operatorEmail: string,
+  status?: string,
+  page = 1,
+  limit = 10
+) => {
   const filter: Record<string, unknown> = { operatorEmail };
 
   if (status) {
     filter.status = status;
   }
 
-  // Newest first.
-  return Batch.find(filter).sort({ createdAt: -1 });
+  const [batches, total] = await Promise.all([
+    // Newest first.
+    Batch.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Batch.countDocuments(filter),
+  ]);
+
+  return { batches, ...paginationMeta(total, page, limit) };
 };
 
 // One batch of the logged-in operator (edit form pre-fill).
@@ -220,12 +251,16 @@ export const deleteBatch = async (operatorEmail: string, id: string) => {
 
 // The only allowed status changes (BR-09).
 // Everything not listed here is rejected.
-const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {
   open: ["dispatched", "cancelled"],
   dispatched: ["delivered"],
   delivered: [],
   cancelled: [],
 };
+
+// Pure rule, exported so it can be tested without a database.
+export const canTransitionBatchStatus = (currentStatus: string, nextStatus: string): boolean =>
+  (ALLOWED_TRANSITIONS[currentStatus] ?? []).includes(nextStatus);
 
 // Move one own batch to its next status and let all its orders follow.
 export const updateBatchStatus = async (operatorEmail: string, id: string, newStatus: string) => {
@@ -233,9 +268,8 @@ export const updateBatchStatus = async (operatorEmail: string, id: string, newSt
   if (!batch) return null;
 
   const currentStatus = batch.status ?? "open";
-  const allowed = ALLOWED_TRANSITIONS[currentStatus] ?? [];
 
-  if (!allowed.includes(newStatus)) {
+  if (!canTransitionBatchStatus(currentStatus, newStatus)) {
     throw httpError(400, `Cannot change a batch from ${currentStatus} to ${newStatus}`);
   }
 
@@ -257,28 +291,32 @@ export const updateBatchStatus = async (operatorEmail: string, id: string, newSt
   return updated;
 };
 
-// The buyer list of one own batch, with a summary for the header.
+// One page of the buyer list of one own batch, with a summary for the header.
 // Ownership is checked first - another operator's batch is a 404.
-export const getBatchOrdersForOperator = async (operatorEmail: string, id: string) => {
+export const getBatchOrdersForOperator = async (
+  operatorEmail: string,
+  id: string,
+  page = 1,
+  limit = 10
+) => {
   const batch = await getOperatorBatchById(operatorEmail, id);
   if (!batch) return null;
 
-  const orders = await getOrdersByBatch(id);
-
-  // Revenue only counts money that was really paid.
-  const revenue = orders
-    .filter((order) => order.paymentStatus === "paid")
-    .reduce((sum, order) => sum + (order.totalAmount ?? 0), 0);
+  // The summary covers ALL orders of the batch, not just the visible page.
+  const [orderPage, revenue] = await Promise.all([
+    getOrdersByBatch(id, page, limit),
+    getPaidRevenueByBatch(id),
+  ]);
 
   const summary = {
-    totalOrders: orders.length,
+    totalOrders: orderPage.total,
     // Kg sold is exactly the kg removed from the batch capacity.
     totalKgSold: (batch.totalKg ?? 0) - (batch.availableKg ?? 0),
     kgLeft: batch.availableKg ?? 0,
     revenue,
   };
 
-  return { batch, orders, summary };
+  return { batch, ...orderPage, summary };
 };
 
 // Batch numbers for the operator dashboard (one aggregation pipeline).
@@ -307,28 +345,55 @@ export const getOperatorBatchStats = async (operatorEmail: string) => {
   };
 };
 
-// Reduce the available kg after a validated payment.
-// ONE atomic conditional update: MongoDB checks the condition and
-// subtracts in the same operation, so two buyers paying for the last
-// kg can never push availableKg below 0.
-// Returns null when there is not enough kg left.
-export const reduceAvailableKg = async (batchId: string, quantityKg: number) => {
-  return Batch.findOneAndUpdate(
-    { _id: batchId, status: "open", availableKg: { $gte: quantityKg } },
-    { $inc: { availableKg: -quantityKg } },
-    { returnDocument: "after" }
+// Reduce the available kg after a validated payment - EXACTLY ONCE per order.
+// ONE atomic conditional update: the kg is subtracted and the order id is
+// written to the idempotency ledger in the same document operation, so two
+// buyers paying for the last kg can never push availableKg below 0, and a
+// retried webhook can never subtract the same order twice.
+// Returns the batch on success (or when this order already took its kg),
+// and null only when there is genuinely not enough kg left.
+export const applyStockForOrder = async (
+  batchId: mongoose.Types.ObjectId,
+  orderId: mongoose.Types.ObjectId,
+  quantityKg: number,
+  session?: mongoose.ClientSession
+) => {
+  const updated = await Batch.findOneAndUpdate(
+    {
+      _id: batchId,
+      status: "open",
+      availableKg: { $gte: quantityKg },
+      stockDeductedOrderIds: { $ne: orderId },
+    },
+    { $inc: { availableKg: -quantityKg }, $addToSet: { stockDeductedOrderIds: orderId } },
+    { returnDocument: "after", session }
   );
+
+  if (updated) return updated;
+
+  // The update can fail because the kg is gone OR because an earlier attempt
+  // already took this order's kg. The ledger tells the two apart - a retry
+  // must not be mistaken for an oversold order.
+  return Batch.findOne({ _id: batchId, stockDeductedOrderIds: orderId }).session(session ?? null);
 };
 
-// Admin overview: every batch of every operator (read-only).
-export const getAdminBatches = async (status?: string) => {
+// Admin overview: one page of every batch of every operator (read-only).
+export const getAdminBatches = async (status?: string, page = 1, limit = 10) => {
   const filter: Record<string, unknown> = {};
 
   if (status) {
     filter.status = status;
   }
 
-  return Batch.find(filter).sort({ createdAt: -1 });
+  const [batches, total] = await Promise.all([
+    Batch.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Batch.countDocuments(filter),
+  ]);
+
+  return { batches, ...paginationMeta(total, page, limit) };
 };
 
 // Total number of batches on the platform (admin overview card).

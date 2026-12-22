@@ -1,5 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
+import { parseEnum, parsePagination } from "../../utils/query.js";
 import { createCheckoutSession } from "../payment/payment.service.js";
+import { ORDER_STATUSES } from "./order.model.js";
 import { createOrder, getMyOrderById, getMyOrders } from "./order.service.js";
 
 // POST /api/orders - the logged-in buyer places a pre-order
@@ -78,12 +80,13 @@ export const getMyOrdersHandler = async (
       return;
     }
 
-    // Optional ?status= filter for the orders page.
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    // Optional ?status= filter for the orders page, validated against the enum.
+    const status = parseEnum(req.query.status, ORDER_STATUSES, "status");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const orders = await getMyOrders(email, status);
+    const result = await getMyOrders(email, status, page, limit);
 
-    res.status(200).json({ success: true, message: "Orders fetched", data: orders });
+    res.status(200).json({ success: true, message: "Orders fetched", data: result });
   } catch (error) {
     next(error);
   }

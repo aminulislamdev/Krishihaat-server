@@ -8,6 +8,8 @@ import express from "express";
 import { env } from "./config/env.js";
 import { ensureDatabase } from "./middlewares/ensureDatabase.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
+import { rateLimit } from "./middlewares/rateLimit.js";
+import { securityHeaders } from "./middlewares/securityHeaders.js";
 import { orderRoutes } from "./modules/order/order.routes.js";
 import { stripeWebhookHandler } from "./modules/payment/payment.controller.js";
 import { paymentRoutes, adminPaymentRoutes } from "./modules/payment/payment.routes.js";
@@ -21,11 +23,45 @@ import { uploadRoutes } from "./modules/upload/upload.routes.js";
 
 export const app = express();
 
-// Allow only our Next.js client to call this API.
-// CLIENT_URL is normalized in env.ts (no trailing slash), and in production
-// it must be the deployed web origin: https://krishihaat-c.vercel.app
-// credentials: true lets the browser send cookies when needed.
-app.use(cors({ origin: env.CLIENT_URL, credentials: true }));
+// Deployed behind Vercel's proxy: trust exactly one hop so req.ip is the real
+// client address (used by the rate limiter) instead of the proxy's.
+app.set("trust proxy", 1);
+// Do not advertise the framework in every response.
+app.disable("x-powered-by");
+
+// Security headers on every response (nosniff, frame deny, CSP, HSTS on https).
+app.use(securityHeaders);
+
+// Allow only the known Next.js origins to call this API:
+// CLIENT_URL, CORS_ORIGINS (comma-separated) and the documented dev origins,
+// all normalized in env.ts (no trailing slash). Unknown origins are rejected
+// explicitly before they can reach a route - there is never a wildcard.
+// Requests without an Origin (curl, Stripe webhooks) are not browser CORS.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+
+  if (origin && !env.CORS_ORIGINS.includes(origin)) {
+    res.status(403).json({ success: false, message: "Origin not allowed" });
+    return;
+  }
+
+  next();
+});
+
+// Add the CORS headers for the allowed origins (and answer preflights).
+// credentials: true keeps cookies working.
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || env.CORS_ORIGINS.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    credentials: true,
+  })
+);
 
 // Stripe needs the RAW request body to verify the webhook signature,
 // so this one route must be registered BEFORE express.json().
@@ -36,6 +72,24 @@ app.post(
   ensureDatabase,
   stripeWebhookHandler
 );
+
+// Rate limits (per client IP, in-memory). The Stripe webhook above is
+// deliberately NOT limited: a dropped Stripe retry would lose a payment.
+// The general bucket counts every API call; the specific ones are stricter.
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+
+app.use("/api", rateLimit({ name: "api", windowMs: RATE_WINDOW_MS, max: 400 }));
+app.use(
+  "/api/ai",
+  rateLimit({
+    name: "ai",
+    windowMs: RATE_WINDOW_MS,
+    max: 20,
+    message: "Too many AI requests. Please wait a few minutes and try again.",
+  })
+);
+app.use("/api/orders", rateLimit({ name: "orders", windowMs: RATE_WINDOW_MS, max: 60 }));
+app.use("/api/payments", rateLimit({ name: "payments", windowMs: RATE_WINDOW_MS, max: 60 }));
 
 // Image uploads arrive as base64 JSON, so this route needs a bigger limit
 // than the rest of the API. Registered before the default parser.

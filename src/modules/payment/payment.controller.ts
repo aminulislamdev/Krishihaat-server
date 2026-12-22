@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import type Stripe from "stripe";
 import { env } from "../../config/env.js";
 import { getStripe } from "../../config/stripe.js";
+import { parseEnum, parsePagination } from "../../utils/query.js";
+import { PAYMENT_RECORD_STATUSES } from "./payment.model.js";
 import {
   confirmPaidOrder,
   createCheckoutSession,
@@ -24,12 +26,13 @@ export const getMyPaymentsHandler = async (
       return;
     }
 
-    // Optional ?status=VALID|FAILED|CANCELLED filter.
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    // Optional ?status=VALID|FAILED|CANCELLED filter, validated against the enum.
+    const status = parseEnum(req.query.status, PAYMENT_RECORD_STATUSES, "status");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const payments = await getMyPayments(email, status);
+    const result = await getMyPayments(email, status, page, limit);
 
-    res.status(200).json({ success: true, message: "Payments fetched", data: payments });
+    res.status(200).json({ success: true, message: "Payments fetched", data: result });
   } catch (error) {
     next(error);
   }
@@ -175,10 +178,11 @@ export const getAdminPaymentsHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    // Optional ?status=VALID|FAILED|CANCELLED filter.
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    // Optional ?status=VALID|FAILED|CANCELLED filter, validated against the enum.
+    const status = parseEnum(req.query.status, PAYMENT_RECORD_STATUSES, "status");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const result = await getAdminPayments(status);
+    const result = await getAdminPayments(status, page, limit);
 
     res.status(200).json({ success: true, message: "Payments fetched", data: result });
   } catch (error) {

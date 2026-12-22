@@ -8,10 +8,10 @@ dotenv.config({ quiet: true });
 type Env = {
   PORT: number;
   MONGODB_URI: string;
-  BETTER_AUTH_SECRET: string;
-  BETTER_AUTH_URL: string;
   JWT_SECRET: string;
   CLIENT_URL: string;
+  // Every browser origin allowed by CORS (CLIENT_URL + CORS_ORIGINS + dev).
+  CORS_ORIGINS: string[];
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_CURRENCY: string;
@@ -26,8 +26,6 @@ type Env = {
 const REQUIRED_ENV_VARS = [
   "PORT",
   "MONGODB_URI",
-  "BETTER_AUTH_SECRET",
-  "BETTER_AUTH_URL",
   "JWT_SECRET",
   "CLIENT_URL",
 ] as const;
@@ -45,17 +43,36 @@ export const checkEnv = (): void => {
   }
 };
 
+// Trim spaces and a trailing slash: browser origins and Stripe URLs have
+// none, and a mismatch would silently break CORS or the checkout redirect.
+const normalizeOrigin = (origin: string) => origin.trim().replace(/\/$/, "");
+
+// The local Next.js app, documented as an allowed origin. It is always
+// accepted: the API authenticates with bearer tokens (not cookies), so a
+// localhost page gains nothing it could not already do with curl.
+const DEV_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"];
+
+// CLIENT_URL is always allowed; CORS_ORIGINS adds a comma-separated list
+// (for example a staging domain). Unknown origins are never included.
+const readCorsOrigins = (clientUrl: string): string[] =>
+  Array.from(
+    new Set(
+      [clientUrl, ...(process.env.CORS_ORIGINS ?? "").split(","), ...DEV_ORIGINS]
+        .map(normalizeOrigin)
+        .filter(Boolean)
+    )
+  );
+
+const clientUrl = normalizeOrigin(process.env.CLIENT_URL ?? "");
+
 // checkEnv() runs before the server starts, so these values are
 // guaranteed to exist - that is why the casts are safe.
 export const env: Env = {
   PORT: Number(process.env.PORT || 5000),
   MONGODB_URI: process.env.MONGODB_URI as string,
-  BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET as string,
-  BETTER_AUTH_URL: process.env.BETTER_AUTH_URL as string,
   JWT_SECRET: process.env.JWT_SECRET as string,
-  // Trim a trailing slash: browser origins and Stripe URLs have none,
-  // and a mismatch would silently break CORS or the checkout redirect.
-  CLIENT_URL: (process.env.CLIENT_URL ?? "").replace(/\/$/, ""),
+  CLIENT_URL: clientUrl,
+  CORS_ORIGINS: readCorsOrigins(clientUrl),
   STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
   STRIPE_CURRENCY: process.env.STRIPE_CURRENCY?.toLowerCase() || "bdt",

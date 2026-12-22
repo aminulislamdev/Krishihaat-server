@@ -45,6 +45,10 @@ const orderSchema = new mongoose.Schema({
   // Unique id that links this order to its payment attempts.
   tranId: { type: String, required: true, unique: true },
 
+  // The current Stripe Checkout session of this order. A retry reuses it
+  // while it is still open, so one order never has two active Checkout pages.
+  checkoutSessionId: { type: String },
+
   createdAt: { type: Date, default: Date.now },
 });
 

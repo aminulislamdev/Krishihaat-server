@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { parseEnum, parsePagination } from "../../utils/query.js";
 import { ORDER_STATUSES } from "../order/order.model.js";
 import {
   getAdminOrderById,
@@ -21,9 +22,6 @@ export const getAdminStatsHandler = async (
   }
 };
 
-const isOrderStatus = (value: string): value is (typeof ORDER_STATUSES)[number] =>
-  ORDER_STATUSES.some((allowed) => allowed === value);
-
 // GET /api/admin/orders - every order, with search, filters and paging.
 export const getAdminOrdersHandler = async (
   req: Request,
@@ -33,18 +31,11 @@ export const getAdminOrdersHandler = async (
   try {
     const q = req.query;
     const search = typeof q.search === "string" ? q.search : undefined;
-    const status = typeof q.status === "string" ? q.status : undefined;
     const from = typeof q.from === "string" ? q.from : undefined;
     const to = typeof q.to === "string" ? q.to : undefined;
 
-    // Only values the order model knows are accepted.
-    if (status && !isOrderStatus(status)) {
-      res.status(400).json({
-        success: false,
-        message: `status must be one of: ${ORDER_STATUSES.join(", ")}`,
-      });
-      return;
-    }
+    // Only values the order model knows are accepted (400 otherwise).
+    const status = parseEnum(q.status, ORDER_STATUSES, "status");
 
     // A bad date would otherwise reach Mongo as Invalid Date.
     if (from && Number.isNaN(new Date(from).getTime())) {
@@ -56,9 +47,8 @@ export const getAdminOrdersHandler = async (
       return;
     }
 
-    // page starts at 1, limit defaults to 10 and is capped at 50.
-    const page = Math.max(1, Number(q.page) || 1);
-    const limit = Math.min(50, Number(q.limit) || 10);
+    // Invalid values are rejected; limit defaults to 10 and is capped at 50.
+    const { page, limit } = parsePagination(q, { limit: 10 });
 
     const result = await getAdminOrders({ search, status, from, to, page, limit });
 

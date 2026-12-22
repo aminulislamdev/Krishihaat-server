@@ -76,9 +76,8 @@ Only variables the API actually reads are listed. Values are examples, not real 
 | `PORT` | Yes | HTTP port, for example `8000` |
 | `MONGODB_URI` | Yes | MongoDB connection string |
 | `JWT_SECRET` | Yes | Verifies the bearer tokens issued by the web app (must match the web app) |
-| `BETTER_AUTH_SECRET` | Yes | Shared secret with the BetterAuth setup in the web app |
-| `BETTER_AUTH_URL` | Yes | URL of the web app, for example `http://localhost:3000` |
-| `CLIENT_URL` | Yes | The only origin allowed by CORS |
+| `CLIENT_URL` | Yes | Primary frontend origin (CORS + Stripe redirect URLs) |
+| `CORS_ORIGINS` | No | Extra comma-separated origins allowed by CORS |
 | `STRIPE_SECRET_KEY` | Payments | Stripe secret key (test mode locally) |
 | `STRIPE_WEBHOOK_SECRET` | Webhook | Signing secret of the webhook endpoint |
 | `STRIPE_CURRENCY` | No | Checkout currency, defaults to `bdt`. Every price and order total is BDT. |
@@ -116,6 +115,8 @@ Admin accounts are provisioned outside the public registration flow. Registratio
 ## API endpoints
 
 Response envelope: `{ success: boolean, message: string, data?: ... }`.
+
+List endpoints are paginated: `data: { <resource>, total, page, totalPages }` (default 10, maximum 50). Invalid `page`/`limit` values and unknown `status`/`role` enums return `400`.
 
 ### Public
 
@@ -210,6 +211,9 @@ Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the serv
 | `npm run dev` | `tsx watch src/server.ts` | Hot-reloading dev server |
 | `npm run build` | `tsc` | Compile to `dist/` |
 | `npm start` | `node dist/server.js` | Run the compiled server |
+| `npm run seed` | `tsx src/scripts/seed.ts` | Seed helper (dry run by default, `--apply` to write) |
+| `npm test` | `tsx --test tests/*.test.ts` | Unit tests (Node test runner) |
+| `npm run test:types` | `tsc --noEmit -p tsconfig.test.json` | Typecheck the tests too |
 
 ## Deployment
 
@@ -226,9 +230,8 @@ Vercel environment variables for the API project (values, not secrets, are shown
 | `PORT` | Port the host expects, for example `8000` |
 | `MONGODB_URI` | Atlas connection string (secret) |
 | `JWT_SECRET` | Secret, identical to the web project |
-| `BETTER_AUTH_SECRET` | Secret, identical to the web project |
-| `BETTER_AUTH_URL` | `https://krishihaat-c.vercel.app` |
 | `CLIENT_URL` | `https://krishihaat-c.vercel.app` |
+| `CORS_ORIGINS` | Optional extra origins (comma-separated) |
 | `STRIPE_SECRET_KEY` | Stripe secret key |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of `https://krishi-s.vercel.app/api/payments/webhook` |
 | `STRIPE_CURRENCY` | `bdt` |
@@ -240,12 +243,17 @@ The local `API/.env` keeps localhost values for development. Vercel uses its own
 
 Manual steps: allow Vercel in Atlas network access, register the webhook URL with Stripe, and redeploy after changing env values.
 
+## Testing
+
+`npm test` runs the Node test runner through `tsx`: query validation, batch status rules, order rules, JWT middleware and Stripe error classification. `npm run test:types` typechecks the test files.
+
+Database-backed scenarios (atomic stock decrement, webhook replay, payment idempotency) are not covered yet: they need a working MongoDB test instance. No production data is ever used by the tests.
+
 ## Known limitations
 
-- No automated tests.
-- No rate limiting or `helmet` headers (listed as optional hardening in the docs).
+- No integration/e2e tests yet (unit tests cover the pure rules).
+- Rate limiting and security headers are implemented in-memory: on serverless hosts the counters are per instance, so a shared store is required for strict global limits.
 - Checkout charges BDT, matching the stored totals. `STRIPE_CURRENCY` must stay `bdt`; the API refuses to create a Checkout session in any other currency.
 - Stripe upstream errors surface as `500`; only the AI endpoints map to `502`.
-- The legacy `@google/generative-ai` package is still installed but unused (the code uses `@google/genai`).
 - Admin accounts must be provisioned manually; there is no admin registration.
-- Image uploads happen in the browser (ImgBB), so the API only stores URLs.
+- Image uploads are proxied through the API (the ImgBB key stays on the server).

@@ -1,5 +1,10 @@
 # KrishiHaat API - Backend Development Workflow
 
+> **Historical implementation log.** It records how the API was built, step by
+> step; some environment names and statuses are outdated. The current behavior
+> is documented in `docs/` and `api/README.md`, and the current source is the
+> final authority.
+>
 > Step-by-step implementation roadmap for the KrishiHaat Express API.
 > Written for developers and future AI coding agents: follow it top to bottom,
 > one HTTP method at a time, and stop for review after every step.

@@ -1,4 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
+import { parseEnum, parsePagination } from "../../utils/query.js";
+import { USER_ROLES } from "./user.model.js";
 import {
   getAllUsers,
   getMyStats,
@@ -48,13 +50,13 @@ export const getAllUsersHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    // req.query values can be string or string[],
-    // so we only use it when it is a plain string.
-    const role = typeof req.query.role === "string" ? req.query.role : undefined;
+    // Only the three known roles are accepted (400 otherwise).
+    const role = parseEnum(req.query.role, USER_ROLES, "role");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const users = await getAllUsers(role);
+    const result = await getAllUsers(role, page, limit);
 
-    res.status(200).json({ success: true, message: "Users fetched", data: users });
+    res.status(200).json({ success: true, message: "Users fetched", data: result });
   } catch (error) {
     next(error);
   }

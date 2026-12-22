@@ -1,4 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
+import { parseEnum, parsePagination } from "../../utils/query.js";
+import { BATCH_STATUSES } from "../batch/batch.model.js";
 import { getOperatorBatchById, getOperatorBatches } from "../batch/batch.service.js";
 import { getOperatorStats } from "./operator.service.js";
 
@@ -15,12 +17,13 @@ export const getOperatorBatchesHandler = async (
       return;
     }
 
-    // Optional ?status= filter for the my-batches table.
-    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    // Optional ?status= filter for the my-batches table, validated.
+    const status = parseEnum(req.query.status, BATCH_STATUSES, "status");
+    const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const batches = await getOperatorBatches(email, status);
+    const result = await getOperatorBatches(email, status, page, limit);
 
-    res.status(200).json({ success: true, message: "Batches fetched", data: batches });
+    res.status(200).json({ success: true, message: "Batches fetched", data: result });
   } catch (error) {
     next(error);
   }

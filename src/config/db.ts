@@ -59,6 +59,3 @@ export const connectDB = async (): Promise<void> => {
     throw error;
   }
 };
-
-// True when a query can run right now.
-export const isDBConnected = (): boolean => mongoose.connection.readyState === 1;

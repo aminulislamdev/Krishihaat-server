@@ -34,6 +34,9 @@ const paymentSchema = new mongoose.Schema({
 // Indexes for the queries the app actually runs.
 paymentSchema.index({ tranId: 1 });
 paymentSchema.index({ orderId: 1 });
+// One record per order and status. A webhook retry (or the success page
+// racing the webhook) can therefore never write a second VALID row.
+paymentSchema.index({ orderId: 1, status: 1 }, { unique: true });
 paymentSchema.index({ status: 1 });
 paymentSchema.index({ operatorEmail: 1 });
 paymentSchema.index({ buyerEmail: 1 });

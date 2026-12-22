@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 
+// The only roles an account can have (registration can create user/operator,
+// the seed provisions admin).
+export const USER_ROLES = ["user", "operator", "admin"] as const;
+
 // BetterAuth already stores users in the "user" collection.
 // We read that same collection here so the role middlewares can
 // check the CURRENT role and verification status from the database.

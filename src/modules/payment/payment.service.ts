@@ -3,25 +3,41 @@ import type Stripe from "stripe";
 import { env } from "../../config/env.js";
 import { getStripe } from "../../config/stripe.js";
 import { httpError } from "../../utils/httpError.js";
-import { reduceAvailableKg } from "../batch/batch.service.js";
+import { paginationMeta } from "../../utils/query.js";
+import { isMissingCheckoutSession, isTransactionUnsupported } from "../../utils/stripeError.js";
+import { applyStockForOrder } from "../batch/batch.service.js";
 import {
   getOrderById,
   markOrderFailed,
   markOrderPaid,
   markOrderRefundPending,
+  setOrderCheckoutSession,
 } from "../order/order.service.js";
 import Payment from "./payment.model.js";
 
-// Get the payment history of one buyer, newest first.
+// Get one page of the buyer's payment history, newest first.
 // The email comes from the token, so it is always their own history.
-export const getMyPayments = async (buyerEmail: string, status?: string) => {
+export const getMyPayments = async (
+  buyerEmail: string,
+  status?: string,
+  page = 1,
+  limit = 10
+) => {
   const filter: Record<string, unknown> = { buyerEmail };
 
   if (status) {
     filter.status = status;
   }
 
-  return Payment.find(filter).sort({ createdAt: -1 });
+  const [payments, total] = await Promise.all([
+    Payment.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Payment.countDocuments(filter),
+  ]);
+
+  return { payments, ...paginationMeta(total, page, limit) };
 };
 
 // Create a Stripe Checkout page for one pending order.
@@ -41,6 +57,29 @@ export const createCheckoutSession = async (orderId: string, buyerEmail: string)
   // currency would turn ৳1,000 into $1,000, so refuse instead of guessing.
   if (env.STRIPE_CURRENCY !== "bdt") {
     throw httpError(500, "STRIPE_CURRENCY must be bdt because order totals are in BDT");
+  }
+
+  // Reuse the Checkout page of the previous attempt while it is still open,
+  // so double clicks or a retry never create two active sessions.
+  if (order.checkoutSessionId) {
+    let existing: Stripe.Checkout.Session | null = null;
+    try {
+      existing = await getStripe().checkout.sessions.retrieve(order.checkoutSessionId);
+    } catch {
+      // Unknown/deleted session: fall through and create a fresh one.
+    }
+
+    if (existing?.status === "open" && existing.url) return existing;
+
+    // The session finished but the order is still pending: the webhook has
+    // not confirmed it yet. Opening a new Checkout would let the buyer pay
+    // twice, so ask them to wait instead.
+    if (existing?.status === "complete") {
+      throw httpError(
+        409,
+        "A payment for this order is already being confirmed. Check your orders in a moment."
+      );
+    }
   }
 
   const session = await getStripe().checkout.sessions.create({
@@ -68,6 +107,17 @@ export const createCheckoutSession = async (orderId: string, buyerEmail: string)
     cancel_url: `${env.CLIENT_URL}/payment/cancel?order_id=${order._id}`,
   });
 
+  // Remember the session for the retry path. A failed save must not block a
+  // payment that Stripe already created - the next retry just opens a new one.
+  try {
+    await setOrderCheckoutSession(String(order._id), session.id);
+  } catch (error) {
+    console.error(
+      "Could not store the Checkout session id:",
+      error instanceof Error ? error.message : error
+    );
+  }
+
   return session;
 };
 
@@ -77,81 +127,181 @@ export const retrieveCheckoutSession = async (sessionId: string) => {
   return getStripe().checkout.sessions.retrieve(sessionId);
 };
 
-// Confirm an order after Stripe says it was paid.
-// Safe to call twice: the webhook AND the success page both call it.
-export const confirmPaidOrder = async (orderId: string, session: Stripe.Checkout.Session) => {
-  const order = await getOrderById(orderId);
-  if (!order) return null;
+// One order as the payment module receives it from the order service.
+type OrderDoc = NonNullable<Awaited<ReturnType<typeof getOrderById>>>;
 
-  // Already confirmed by a previous callback -> nothing to do.
-  if (order.paymentStatus === "paid") return order;
+// Write the VALID payment record once per order.
+// The unique (orderId, status) index is the final guard when the webhook
+// and the success page run at the same time.
+const ensureValidPaymentRecord = async (
+  order: OrderDoc,
+  checkoutSession: Stripe.Checkout.Session,
+  session?: mongoose.ClientSession
+) => {
+  const existing = await Payment.findOne({ orderId: order._id, status: "VALID" }).session(
+    session ?? null
+  );
+  if (existing) return existing;
+
+  const record = {
+    orderId: order._id,
+    batchId: order.batchId,
+    tranId: order.tranId,
+    paymentIntentId:
+      typeof checkoutSession.payment_intent === "string"
+        ? checkoutSession.payment_intent
+        : checkoutSession.payment_intent?.id,
+    amount: order.totalAmount,
+    currency: (checkoutSession.currency ?? env.STRIPE_CURRENCY).toUpperCase(),
+    status: "VALID" as const,
+    cardType: checkoutSession.payment_method_types?.[0],
+    buyerEmail: order.buyerEmail,
+    operatorEmail: order.operatorEmail,
+    cropName: order.cropName,
+  };
+
+  try {
+    const [created] = await Payment.create([record], session ? { session } : undefined);
+    return created;
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) {
+      // Another callback wrote it first. The retry reads it and finishes
+      // the remaining steps instead of starting over.
+      return Payment.findOne({ orderId: order._id, status: "VALID" }).session(session ?? null);
+    }
+    throw error;
+  }
+};
+
+// One resumable pass over an order Stripe says is paid.
+// Every step is idempotent, so a crash anywhere is repaired by the next
+// webhook retry or success-page call instead of being skipped forever.
+const finalizePaidOrder = async (
+  orderId: string,
+  checkoutSession: Stripe.Checkout.Session,
+  session?: mongoose.ClientSession
+) => {
+  const existing = await getOrderById(orderId, session);
+  if (!existing) return null;
 
   // The amount Stripe actually charged must match our own stored total.
-  if (session.amount_total !== Math.round(order.totalAmount * 100)) {
+  if (checkoutSession.amount_total !== Math.round((existing.totalAmount ?? 0) * 100)) {
     throw new Error("Payment amount does not match the order total");
   }
 
-  // Conditional update: if two callbacks arrive together, only one wins.
-  const paidOrder = await markOrderPaid(orderId);
-  if (!paidOrder) return order;
-
-  // Save the VALID payment record exactly once.
-  await Payment.create({
-    orderId: paidOrder._id,
-    batchId: paidOrder.batchId,
-    tranId: paidOrder.tranId,
-    paymentIntentId:
-      typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
-    amount: paidOrder.totalAmount,
-    currency: (session.currency ?? env.STRIPE_CURRENCY).toUpperCase(),
-    status: "VALID",
-    cardType: session.payment_method_types?.[0],
-    buyerEmail: paidOrder.buyerEmail,
-    operatorEmail: paidOrder.operatorEmail,
-    cropName: paidOrder.cropName,
-  });
-
-  // Challenge 4 - no overselling: ONE atomic conditional update.
-  // It returns null when another buyer already took the last kg.
-  const updatedBatch = await reduceAvailableKg(String(paidOrder.batchId), paidOrder.quantityKg ?? 0);
-
-  if (!updatedBatch) {
-    // The kg is gone. The payment is real, so the VALID record stays
-    // and the order is marked for a refund instead.
-    return markOrderRefundPending(String(paidOrder._id));
+  // A refunding order stays refunding: never turn it back into a sale.
+  if (existing.paymentStatus === "refund_pending") {
+    await ensureValidPaymentRecord(existing, checkoutSession, session);
+    return existing;
   }
 
-  return paidOrder;
+  const paidNow = await markOrderPaid(orderId, session);
+  const order = paidNow ?? (await getOrderById(orderId, session));
+  if (!order) return null;
+
+  await ensureValidPaymentRecord(order, checkoutSession, session);
+
+  // Atomic, ledger-guarded decrement: exactly once per order, even on retries.
+  const batch = await applyStockForOrder(
+    order.batchId,
+    order._id,
+    order.quantityKg ?? 0,
+    session
+  );
+
+  if (!batch) {
+    // The kg is gone. The payment is real, so the VALID record stays
+    // and the order is marked for a refund instead.
+    return markOrderRefundPending(orderId, session);
+  }
+
+  return order;
 };
 
-// Record a failed or cancelled payment attempt.
+// Confirm an order after Stripe says it was paid.
+// Safe to call any number of times: the webhook AND the success page do.
+// A transaction makes the three writes all-or-nothing where the deployment
+// supports it (MongoDB Atlas); on a standalone server the same idempotent
+// steps run without one and a retry repairs any partial state.
+export const confirmPaidOrder = async (
+  orderId: string,
+  checkoutSession: Stripe.Checkout.Session
+) => {
+  if (!mongoose.isValidObjectId(orderId)) return null;
+
+  const dbSession = await mongoose.startSession();
+  try {
+    try {
+      return await dbSession.withTransaction(() =>
+        finalizePaidOrder(orderId, checkoutSession, dbSession)
+      );
+    } catch (error) {
+      if (!isTransactionUnsupported(error)) throw error;
+
+      console.warn(
+        "[payment] MongoDB transactions are unavailable - using the idempotent fallback"
+      );
+      return await finalizePaidOrder(orderId, checkoutSession);
+    }
+  } finally {
+    await dbSession.endSession();
+  }
+};
+
+// Record a failed or cancelled payment attempt (retry-safe as well).
 export const failPayment = async (orderId: string, status: "FAILED" | "CANCELLED") => {
   // The id comes from webhook metadata, outside our control. A malformed
   // value must not throw a cast error (Stripe would retry forever).
   if (!mongoose.isValidObjectId(orderId)) return;
 
-  // The conditional update makes this idempotent: a duplicate event,
-  // or one for an already paid order, changes nothing and writes no record.
-  const failedOrder = await markOrderFailed(orderId);
-  if (!failedOrder) return;
+  // Conditional update: a duplicate event, or one for an already paid
+  // order, changes nothing.
+  const failedNow = await markOrderFailed(orderId);
+  const order = failedNow ?? (await getOrderById(orderId));
+  if (!order) return;
 
-  await Payment.create({
-    orderId: failedOrder._id,
-    batchId: failedOrder.batchId,
-    tranId: failedOrder.tranId,
-    amount: failedOrder.totalAmount,
+  // Never write a failure record over a real payment.
+  if (order.paymentStatus === "paid") return;
+  if (order.status !== "failed") return;
+
+  const record = {
+    orderId: order._id,
+    batchId: order.batchId,
+    tranId: order.tranId,
+    amount: order.totalAmount,
     currency: env.STRIPE_CURRENCY.toUpperCase(),
     status,
-    buyerEmail: failedOrder.buyerEmail,
-    operatorEmail: failedOrder.operatorEmail,
-    cropName: failedOrder.cropName,
-  });
+    buyerEmail: order.buyerEmail,
+    operatorEmail: order.operatorEmail,
+    cropName: order.cropName,
+  };
+
+  try {
+    // Upsert keeps a retry after a partial failure idempotent.
+    await Payment.updateOne(
+      { orderId: order._id, status },
+      { $setOnInsert: record },
+      { upsert: true }
+    );
+  } catch (error) {
+    // A concurrent callback already wrote the record - that is fine.
+    if ((error as { code?: number }).code !== 11000) throw error;
+  }
 };
 
 // Confirm the payment shown on the success page.
 // The session id from the URL is not trusted - we ask Stripe about it.
 export const verifySessionForBuyer = async (sessionId: string, buyerEmail: string) => {
-  const session = await retrieveCheckoutSession(sessionId);
+  let session: Stripe.Checkout.Session;
+
+  try {
+    session = await retrieveCheckoutSession(sessionId);
+  } catch (error) {
+    // Unknown session -> null -> the controller answers 404 "Order not found".
+    // Anything else (network, auth, Stripe outage) keeps propagating as 5xx.
+    if (isMissingCheckoutSession(error)) return null;
+    throw error;
+  }
 
   const orderId = session.metadata?.orderId;
   if (!orderId) return null;
@@ -190,21 +340,25 @@ export const getTotalValidRevenue = async () => {
   return result?.total ?? 0;
 };
 
-// Admin overview: every payment record (optionally by status)
+// Admin overview: one page of payment records (optionally by status)
 // plus the total revenue of ALL valid payments.
-// The revenue is intentionally independent of the status filter,
+// The revenue is intentionally independent of the status filter and the page,
 // so the number above the table stays the same while filtering.
-export const getAdminPayments = async (status?: string) => {
+export const getAdminPayments = async (status?: string, page = 1, limit = 10) => {
   const filter: Record<string, unknown> = {};
 
   if (status) {
     filter.status = status;
   }
 
-  const [payments, totalValidRevenue] = await Promise.all([
-    Payment.find(filter).sort({ createdAt: -1 }),
+  const [payments, total, totalValidRevenue] = await Promise.all([
+    Payment.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Payment.countDocuments(filter),
     getTotalValidRevenue(),
   ]);
 
-  return { payments, totalValidRevenue };
+  return { payments, ...paginationMeta(total, page, limit), totalValidRevenue };
 };

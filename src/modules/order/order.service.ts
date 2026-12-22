@@ -1,21 +1,35 @@
-import mongoose from "mongoose";
+import mongoose, { type ClientSession } from "mongoose";
 import { httpError } from "../../utils/httpError.js";
+import { paginationMeta } from "../../utils/query.js";
 import { generateTranId } from "../../utils/tranId.js";
 import { getBatchById } from "../batch/batch.service.js";
 import { getUserByEmail } from "../user/user.service.js";
 import Order from "./order.model.js";
 
-// Get all orders of one buyer, newest first.
+// Get one page of the buyer's orders, newest first.
 // The email always comes from the token (req.user.email),
 // so a buyer can never see someone else's orders.
-export const getMyOrders = async (buyerEmail: string, status?: string) => {
+export const getMyOrders = async (
+  buyerEmail: string,
+  status?: string,
+  page = 1,
+  limit = 10
+) => {
   const filter: Record<string, unknown> = { buyerEmail };
 
   if (status) {
     filter.status = status;
   }
 
-  return Order.find(filter).sort({ createdAt: -1 });
+  const [orders, total] = await Promise.all([
+    Order.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Order.countDocuments(filter),
+  ]);
+
+  return { orders, ...paginationMeta(total, page, limit) };
 };
 
 // Get one order by id - but only if it belongs to this buyer.
@@ -59,19 +73,32 @@ export const getBuyerStats = async (buyerEmail: string) => {
 
 // Find one order by id without an ownership filter.
 // Used by the payment callbacks, which have no logged-in user.
-export const getOrderById = async (orderId: string) => {
+// The optional session lets the payment module join a transaction.
+export const getOrderById = async (orderId: string, session?: ClientSession) => {
   if (!mongoose.isValidObjectId(orderId)) return null;
 
-  return Order.findById(orderId);
+  return Order.findById(orderId).session(session ?? null);
 };
 
 // Move an order to confirmed/paid.
 // The paymentStatus condition makes this safe to call twice:
 // only the first call changes the document, the second returns null.
-export const markOrderPaid = async (orderId: string) => {
+// refund_pending is excluded too: a refunded sale must never turn back
+// into a confirmed order (a retried webhook would re-decrement stock).
+export const markOrderPaid = async (orderId: string, session?: ClientSession) => {
   return Order.findOneAndUpdate(
-    { _id: orderId, paymentStatus: { $ne: "paid" } },
+    { _id: orderId, paymentStatus: { $nin: ["paid", "refund_pending"] } },
     { $set: { status: "confirmed", paymentStatus: "paid" } },
+    { returnDocument: "after", session }
+  );
+};
+
+// Remember which Stripe Checkout session belongs to the order, so a later
+// retry can reuse it while it is still open instead of opening a second one.
+export const setOrderCheckoutSession = async (orderId: string, checkoutSessionId: string) => {
+  return Order.findByIdAndUpdate(
+    orderId,
+    { $set: { checkoutSessionId } },
     { returnDocument: "after" }
   );
 };
@@ -87,11 +114,11 @@ export const markOrderFailed = async (orderId: string) => {
 
 // The kg was already sold to someone else: the payment stays VALID
 // but the order must be refunded.
-export const markOrderRefundPending = async (orderId: string) => {
+export const markOrderRefundPending = async (orderId: string, session?: ClientSession) => {
   return Order.findOneAndUpdate(
     { _id: orderId, paymentStatus: "paid" },
     { $set: { status: "cancelled", paymentStatus: "refund_pending" } },
-    { returnDocument: "after" }
+    { returnDocument: "after", session }
   );
 };
 
@@ -125,10 +152,30 @@ export const syncOrdersWithBatchStatus = async (
   );
 };
 
-// All orders of one batch (operator buyer list).
+// One page of a batch's orders (operator buyer list).
 // The caller must check batch ownership BEFORE calling this.
-export const getOrdersByBatch = async (batchId: string) => {
-  return Order.find({ batchId }).sort({ createdAt: -1 });
+export const getOrdersByBatch = async (batchId: string, page = 1, limit = 10) => {
+  const filter = { batchId };
+
+  const [orders, total] = await Promise.all([
+    Order.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Order.countDocuments(filter),
+  ]);
+
+  return { orders, ...paginationMeta(total, page, limit) };
+};
+
+// Revenue of one batch over ALL its paid orders (not just the visible page).
+export const getPaidRevenueByBatch = async (batchId: string) => {
+  const [result] = await Order.aggregate([
+    { $match: { batchId: new mongoose.Types.ObjectId(batchId), paymentStatus: "paid" } },
+    { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+  ]);
+
+  return result?.total ?? 0;
 };
 
 // Orders per month for the admin chart.
@@ -151,6 +198,41 @@ export const getOrdersPerMonth = async () => {
   }));
 };
 
+// The batch fields the order rules need.
+type OrderableBatch = {
+  status?: string | null;
+  harvestDate?: Date | null;
+  minOrderKg?: number | null;
+  availableKg?: number | null;
+};
+
+// BR-02 + BR-03 as a pure function, so the rules can be tested without a
+// database. Returns the client error, or null when the order is allowed.
+export const checkOrderable = (
+  batch: OrderableBatch,
+  quantityKg: number,
+  now = Date.now()
+): { statusCode: number; message: string } | null => {
+  if (batch.status !== "open") {
+    return { statusCode: 400, message: "This batch is not open for orders" };
+  }
+  if ((batch.harvestDate?.getTime() ?? 0) < now) {
+    return { statusCode: 400, message: "Orders are closed: the harvest date has passed" };
+  }
+
+  if (!Number.isInteger(quantityKg) || quantityKg < (batch.minOrderKg ?? 0)) {
+    return {
+      statusCode: 400,
+      message: `quantityKg must be a whole number of at least ${batch.minOrderKg} kg`,
+    };
+  }
+  if (quantityKg > (batch.availableKg ?? 0)) {
+    return { statusCode: 400, message: `Only ${batch.availableKg} kg left in this batch` };
+  }
+
+  return null;
+};
+
 // What the buyer sends when placing a pre-order.
 export type OrderInput = {
   batchId: string;
@@ -170,21 +252,9 @@ export const createOrder = async (data: OrderInput, buyerEmail: string) => {
   const batch = await getBatchById(data.batchId);
   if (!batch) throw httpError(404, "Batch not found");
 
-  // BR-02: only an open batch before its harvest date can be ordered.
-  if (batch.status !== "open") {
-    throw httpError(400, "This batch is not open for orders");
-  }
-  if ((batch.harvestDate?.getTime() ?? 0) < Date.now()) {
-    throw httpError(400, "Orders are closed: the harvest date has passed");
-  }
-
-  // BR-03: whole number, at least the minimum order, not more than available.
-  if (!Number.isInteger(data.quantityKg) || data.quantityKg < (batch.minOrderKg ?? 0)) {
-    throw httpError(400, `quantityKg must be a whole number of at least ${batch.minOrderKg} kg`);
-  }
-  if (data.quantityKg > (batch.availableKg ?? 0)) {
-    throw httpError(400, `Only ${batch.availableKg} kg left in this batch`);
-  }
+  // BR-02 + BR-03: open batch, harvest not passed, whole kg inside the range.
+  const problem = checkOrderable(batch, data.quantityKg);
+  if (problem) throw httpError(problem.statusCode, problem.message);
 
   // BR-04: the total is always calculated here on the server.
   const pricePerKg = batch.pricePerKg ?? 0;
