@@ -287,7 +287,14 @@ export const getBatchOrdersHandler = async (
     const id = String(req.params.id);
     const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const result = await getBatchOrdersForOperator(email, id, page, limit);
+    // Operators only see their own batch; admins may inspect any batch.
+    const result = await getBatchOrdersForOperator(
+      email,
+      id,
+      page,
+      limit,
+      req.user?.role === "admin"
+    );
     if (!result) {
       res.status(404).json({ success: false, message: "Batch not found" });
       return;

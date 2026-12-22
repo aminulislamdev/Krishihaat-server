@@ -42,6 +42,15 @@ const orderSchema = new mongoose.Schema({
   status: { type: String, enum: ORDER_STATUSES, default: "pending" },
   paymentStatus: { type: String, enum: PAYMENT_STATUSES, default: "unpaid" },
 
+  // Where the stock reservation of this order stands:
+  // none (not reserved), reserved (kg held), consumed (payment confirmed,
+  // kg kept), released (kg returned to the batch).
+  inventoryStatus: {
+    type: String,
+    enum: ["none", "reserved", "consumed", "released"],
+    default: "none",
+  },
+
   // Unique id that links this order to its payment attempts.
   tranId: { type: String, required: true, unique: true },
 

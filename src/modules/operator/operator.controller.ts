@@ -1,7 +1,11 @@
 import type { NextFunction, Request, Response } from "express";
-import { parseEnum, parsePagination } from "../../utils/query.js";
+import { parseEnum, parsePagination, queryString } from "../../utils/query.js";
 import { BATCH_STATUSES } from "../batch/batch.model.js";
-import { getOperatorBatchById, getOperatorBatches } from "../batch/batch.service.js";
+import {
+  OPERATOR_BATCH_SORTS,
+  getOperatorBatchById,
+  getOperatorBatches,
+} from "../batch/batch.service.js";
 import { getOperatorStats } from "./operator.service.js";
 
 // GET /api/operator/batches - the logged-in operator's own batches.
@@ -17,11 +21,13 @@ export const getOperatorBatchesHandler = async (
       return;
     }
 
-    // Optional ?status= filter for the my-batches table, validated.
+    // Optional ?status=, ?search= and ?sort= for the my-batches page.
     const status = parseEnum(req.query.status, BATCH_STATUSES, "status");
+    const search = queryString(req.query.search);
+    const sort = parseEnum(req.query.sort, OPERATOR_BATCH_SORTS, "sort");
     const { page, limit } = parsePagination(req.query, { limit: 10 });
 
-    const result = await getOperatorBatches(email, status, page, limit);
+    const result = await getOperatorBatches(email, status, page, limit, search, sort);
 
     res.status(200).json({ success: true, message: "Batches fetched", data: result });
   } catch (error) {

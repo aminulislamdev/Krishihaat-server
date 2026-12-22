@@ -6,7 +6,12 @@ import "express";
 declare global {
   namespace Express {
     interface Request {
-      user?: { email: string };
+      user?: {
+        email: string;
+        // Set by middlewares that already loaded the user (e.g. the
+        // operator-or-admin guard). Never taken from the client.
+        role?: string;
+      };
     }
   }
 }

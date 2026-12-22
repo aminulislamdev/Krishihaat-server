@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { canTransitionBatchStatus } from "../src/modules/batch/batch.service.js";
 import { checkOrderable } from "../src/modules/order/order.service.js";
+import {
+  dhakaDateKey,
+  isHarvestExpired,
+  startOfDhakaDay,
+} from "../src/utils/harvestDate.js";
 
 describe("batch status transitions (BR-09)", () => {
   test("open can be dispatched or cancelled", () => {
@@ -62,11 +67,52 @@ describe("order rules (BR-02 / BR-03)", () => {
     );
   });
 
-  test("rejects a passed harvest date but allows exactly now", () => {
+  test("allows the whole harvest day and rejects the next Dhaka day", () => {
+    const harvest = new Date("2027-01-01T00:00:00.000Z");
+    // 23:59:59 in Dhaka on the harvest day - still allowed.
+    const lateOnHarvestDay = new Date("2027-01-01T17:59:59.999Z").getTime();
+    // 00:00 in Dhaka the next day - too late.
+    const nextDhakaDay = new Date("2027-01-01T18:00:00.000Z").getTime();
+
+    assert.equal(checkOrderable({ ...batch, harvestDate: harvest }, 5, lateOnHarvestDay), null);
     assert.match(
-      checkOrderable({ ...batch, harvestDate: new Date(now - 1) }, 5, now)?.message ?? "",
+      checkOrderable({ ...batch, harvestDate: harvest }, 5, nextDhakaDay)?.message ?? "",
       /harvest date has passed/
     );
-    assert.equal(checkOrderable({ ...batch, harvestDate: new Date(now) }, 5, now), null);
+  });
+});
+
+describe("harvest date in Asia/Dhaka", () => {
+  const harvest = new Date("2027-01-01T00:00:00.000Z"); // 06:00 Dhaka on Jan 1
+
+  test("before the harvest day is not expired", () => {
+    assert.equal(isHarvestExpired(harvest, new Date("2026-12-31T23:00:00.000Z")), false);
+  });
+
+  test("the whole harvest day is still orderable", () => {
+    assert.equal(isHarvestExpired(harvest, new Date("2027-01-01T00:00:00.000Z")), false);
+    assert.equal(isHarvestExpired(harvest, new Date("2027-01-01T17:59:59.999Z")), false);
+  });
+
+  test("the next Dhaka day is expired", () => {
+    assert.equal(isHarvestExpired(harvest, new Date("2027-01-01T18:00:00.000Z")), true);
+    assert.equal(isHarvestExpired(harvest, new Date("2027-01-02T06:00:00.000Z")), true);
+  });
+
+  test("the Dhaka calendar day drives the key", () => {
+    assert.equal(dhakaDateKey(new Date("2027-01-01T17:59:59.999Z")), "2027-01-01");
+    assert.equal(dhakaDateKey(new Date("2027-01-01T18:00:00.000Z")), "2027-01-02");
+  });
+
+  test("startOfDhakaDay is 18:00 UTC of the previous day", () => {
+    assert.equal(
+      startOfDhakaDay(new Date("2027-01-01T17:59:59.999Z")).toISOString(),
+      "2026-12-31T18:00:00.000Z"
+    );
+  });
+
+  test("legacy missing dates stay usable", () => {
+    assert.equal(isHarvestExpired(undefined), false);
+    assert.equal(isHarvestExpired(null), false);
   });
 });

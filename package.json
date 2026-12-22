@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "seed": "tsx src/scripts/seed.ts",
+    "migrate:inventory": "tsx src/scripts/migrate-inventory.ts",
     "test": "tsx --test tests/query.test.ts tests/rules.test.ts tests/auth.test.ts tests/stripe-error.test.ts",
     "test:types": "tsc --noEmit -p tsconfig.test.json"
   },

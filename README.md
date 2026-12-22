@@ -153,8 +153,8 @@ List endpoints are paginated: `data: { <resource>, total, page, totalPages }` (d
 | POST | `/api/batches` |
 | PATCH | `/api/batches/:id`, `/api/batches/:id/status` |
 | DELETE | `/api/batches/:id` |
-| GET | `/api/batches/:id/orders` |
-| GET | `/api/operator/batches`, `/api/operator/batches/:id`, `/api/operator/stats` |
+| GET | `/api/batches/:id/orders` (owner operator or admin) |
+| GET | `/api/operator/batches` (`status`, `search`, `sort`, `page`, `limit`), `/api/operator/batches/:id`, `/api/operator/stats` |
 | POST | `/api/ai/batch-description` |
 
 ### Admin (`verifyToken`, `verifyAdmin`)
@@ -200,7 +200,7 @@ Code lives in `src/modules/ai`.
 3. Locally, forward events with `stripe listen --forward-to localhost:8000/api/payments/webhook`.
 4. Checkout redirects to `CLIENT_URL/payment/success?session_id=...` and `CLIENT_URL/payment/cancel?order_id=...`.
 
-Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the server opens a Checkout Session, and the webhook or the success-page verify call confirms it. Confirmation is idempotent, matches the charged amount with the stored total, then sets `confirmed`/`paid`, writes a `VALID` payment and reduces `availableKg` with one atomic conditional update. Expired sessions close the order as `failed` with a CANCELLED record; failed delayed payments write a FAILED record.
+Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), and the server **reserves** the kg with one atomic conditional update (`availableKg` decreases, the order id enters `reservedOrderIds`) before opening a Checkout Session. The webhook or the success-page verify call then confirms it: idempotent, amount matched against the stored total, order `confirmed`/`paid`, a `VALID` payment record, and the reservation moved to `consumedOrderIds` **without a second kg deduction**. Expired sessions close the order as `failed` with a CANCELLED record and release the reservation; failed delayed payments write a FAILED record and release it too.
 
 `config/stripe.ts` creates the client lazily so the API still boots without Stripe keys.
 
@@ -212,6 +212,7 @@ Flow: the buyer creates an order (`pending`/`unpaid`, unique `tranId`), the serv
 | `npm run build` | `tsc` | Compile to `dist/` |
 | `npm start` | `node dist/server.js` | Run the compiled server |
 | `npm run seed` | `tsx src/scripts/seed.ts` | Seed helper (dry run by default, `--apply` to write) |
+| `npm run migrate:inventory` | `tsx src/scripts/migrate-inventory.ts` | Backfill the reservation ledgers for legacy paid orders (dry run by default; needs approval) |
 | `npm test` | `tsx --test tests/*.test.ts` | Unit tests (Node test runner) |
 | `npm run test:types` | `tsc --noEmit -p tsconfig.test.json` | Typecheck the tests too |
 
@@ -247,11 +248,12 @@ Manual steps: allow Vercel in Atlas network access, register the webhook URL wit
 
 `npm test` runs the Node test runner through `tsx`: query validation, batch status rules, order rules, JWT middleware and Stripe error classification. `npm run test:types` typechecks the test files.
 
-Database-backed scenarios (atomic stock decrement, webhook replay, payment idempotency) are not covered yet: they need a working MongoDB test instance. No production data is ever used by the tests.
+Database-backed scenarios (reservation/release, concurrent orders, webhook replay, payment idempotency) are not covered yet: they need a working MongoDB test instance. No production data is ever used by the tests.
 
 ## Known limitations
 
 - No integration/e2e tests yet (unit tests cover the pure rules).
+- The reservation ledgers are backward compatible, but the one-time `migrate:inventory` backfill should run after a backup and explicit approval.
 - Rate limiting and security headers are implemented in-memory: on serverless hosts the counters are per instance, so a shared store is required for strict global limits.
 - Checkout charges BDT, matching the stored totals. `STRIPE_CURRENCY` must stay `bdt`; the API refuses to create a Checkout session in any other currency.
 - Stripe upstream errors surface as `500`; only the AI endpoints map to `502`.

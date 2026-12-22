@@ -1,8 +1,9 @@
 import mongoose, { type ClientSession } from "mongoose";
+import { isHarvestExpired } from "../../utils/harvestDate.js";
 import { httpError } from "../../utils/httpError.js";
 import { paginationMeta } from "../../utils/query.js";
 import { generateTranId } from "../../utils/tranId.js";
-import { getBatchById } from "../batch/batch.service.js";
+import { getBatchById, releaseStockForOrder, reserveStockForOrder } from "../batch/batch.service.js";
 import { getUserByEmail } from "../user/user.service.js";
 import Order from "./order.model.js";
 
@@ -132,6 +133,15 @@ export const countCommittedOrdersByBatch = async (batchId: string) => {
   });
 };
 
+// Orders that still hold stock (a reservation) or can still be paid.
+// The batch delete guard uses this: deleting now would orphan a payment.
+export const countActiveOrdersByBatch = async (batchId: string) => {
+  return Order.countDocuments({
+    batchId,
+    $or: [{ inventoryStatus: "reserved" }, { status: "pending" }],
+  });
+};
+
 // When the operator changes a batch status, its orders follow (BR-09).
 export const syncOrdersWithBatchStatus = async (
   batchId: string,
@@ -145,7 +155,19 @@ export const syncOrdersWithBatchStatus = async (
     return Order.updateMany({ batchId, status: "dispatched" }, { $set: { status: "delivered" } });
   }
 
-  // Cancelled harvest: paid orders wait for their refund.
+  // Cancelled harvest: unpaid reservations go back to the pool...
+  const pending = await Order.find({ batchId, status: "pending" }).select(
+    "_id batchId quantityKg"
+  );
+  for (const order of pending) {
+    await releaseStockForOrder(order.batchId, order._id, order.quantityKg ?? 0);
+    await Order.updateOne(
+      { _id: order._id, status: "pending" },
+      { $set: { status: "cancelled", inventoryStatus: "released" } }
+    );
+  }
+
+  // ...while paid orders wait for their refund.
   return Order.updateMany(
     { batchId, status: "confirmed" },
     { $set: { status: "cancelled", paymentStatus: "refund_pending" } }
@@ -216,7 +238,8 @@ export const checkOrderable = (
   if (batch.status !== "open") {
     return { statusCode: 400, message: "This batch is not open for orders" };
   }
-  if ((batch.harvestDate?.getTime() ?? 0) < now) {
+  // The harvest day itself is inclusive; the next Dhaka day is too late.
+  if (isHarvestExpired(batch.harvestDate, new Date(now))) {
     return { statusCode: 400, message: "Orders are closed: the harvest date has passed" };
   }
 
@@ -261,7 +284,7 @@ export const createOrder = async (data: OrderInput, buyerEmail: string) => {
   const deliveryCharge = batch.deliveryCharge ?? 0;
   const totalAmount = data.quantityKg * pricePerKg + deliveryCharge;
 
-  return Order.create({
+  const order = await Order.create({
     batchId: batch._id,
 
     // Snapshot copied from the batch at order time.
@@ -288,6 +311,51 @@ export const createOrder = async (data: OrderInput, buyerEmail: string) => {
     // A new pre-order always starts unpaid.
     status: "pending",
     paymentStatus: "unpaid",
+    inventoryStatus: "none",
     tranId: generateTranId(),
   });
+
+  // Reserve the kg immediately with one atomic update. When it fails (another
+  // buyer took the last kg in the meantime) the order is kept as failed
+  // history instead of overselling the batch.
+  const reserved = await reserveStockForOrder(batch._id, order._id, data.quantityKg);
+  if (!reserved) {
+    await Order.findByIdAndUpdate(order._id, { $set: { status: "failed" } });
+    throw httpError(400, "Not enough kg left in this batch");
+  }
+
+  const reservedOrder = await Order.findByIdAndUpdate(
+    order._id,
+    { $set: { inventoryStatus: "reserved" } },
+    { returnDocument: "after" }
+  );
+
+  return reservedOrder ?? order;
+};
+
+// Set the inventory state of one order (idempotent by nature).
+export const setOrderInventoryStatus = async (
+  orderId: string,
+  inventoryStatus: "none" | "reserved" | "consumed" | "released",
+  session?: ClientSession
+) => {
+  return Order.findByIdAndUpdate(
+    orderId,
+    { $set: { inventoryStatus } },
+    { returnDocument: "after", session }
+  );
+};
+
+// Confirmed (paid) kg per batch - used for the reserved/confirmed numbers.
+export const getConfirmedKgByBatchIds = async (
+  batchIds: mongoose.Types.ObjectId[]
+): Promise<Map<string, number>> => {
+  if (batchIds.length === 0) return new Map();
+
+  const rows: Array<{ _id: mongoose.Types.ObjectId; kg: number }> = await Order.aggregate([
+    { $match: { batchId: { $in: batchIds }, paymentStatus: "paid" } },
+    { $group: { _id: "$batchId", kg: { $sum: "$quantityKg" } } },
+  ]);
+
+  return new Map(rows.map((row) => [String(row._id), row.kg]));
 };

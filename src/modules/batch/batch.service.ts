@@ -1,9 +1,12 @@
 import mongoose from "mongoose";
+import { startOfDhakaDay } from "../../utils/harvestDate.js";
 import { httpError } from "../../utils/httpError.js";
 import { paginationMeta } from "../../utils/query.js";
 import { getCropById } from "../crop/crop.service.js";
 import {
+  countActiveOrdersByBatch,
   countCommittedOrdersByBatch,
+  getConfirmedKgByBatchIds,
   getOrdersByBatch,
   getPaidRevenueByBatch,
   syncOrdersWithBatchStatus,
@@ -11,9 +14,15 @@ import {
 import { getUserByEmail } from "../user/user.service.js";
 import Batch from "./batch.model.js";
 
+// Soft-deleted batches stay in MongoDB for history but are never returned
+// by the active listings or lookups. $ne:true also matches legacy rows that
+// predate the field.
+const ACTIVE_BATCH = { isDeleted: { $ne: true } };
+
 // Count the batches that use one crop.
 // The crop delete guard (BR-07) needs this: a crop that is used
 // by any batch can never be deleted, only deactivated.
+// Soft-deleted batches still count - their history references the crop.
 export const countBatchesByCrop = async (cropId: string) => {
   return Batch.countDocuments({ cropId });
 };
@@ -49,12 +58,34 @@ const SORT_OPTIONS: Record<string, Record<string, 1 | -1>> = {
   "harvest-soonest": { harvestDate: 1 },
 };
 
+// Sort options the operator My Batches list may ask for (whitelist).
+export const OPERATOR_BATCH_SORTS = [
+  "newest",
+  "oldest",
+  "harvest-soonest",
+  "price-asc",
+  "price-desc",
+] as const;
+
+const OPERATOR_SORT_OPTIONS: Record<string, Record<string, 1 | -1>> = {
+  newest: { createdAt: -1 },
+  oldest: { createdAt: 1 },
+  "harvest-soonest": { harvestDate: 1 },
+  "price-asc": { pricePerKg: 1 },
+  "price-desc": { pricePerKg: -1 },
+};
+
 // Public list of open batches with search, filter, sort and pagination.
 export const getBatches = async (query: BatchQuery) => {
   const { search, category, district, sort, page = 1, limit = 9 } = query;
 
-  // Buyers only see batches that are still open.
-  const filter: Record<string, unknown> = { status: "open" };
+  // Buyers only see active batches that are still open AND whose harvest day
+  // in Asia/Dhaka has not passed (expired harvests are hidden from listings).
+  const filter: Record<string, unknown> = {
+    status: "open",
+    ...ACTIVE_BATCH,
+    harvestDate: { $gte: startOfDhakaDay(new Date()) },
+  };
 
   if (search && search.trim()) {
     const safeSearch = escapeRegex(search.trim());
@@ -94,14 +125,15 @@ export const getBatchById = async (id: string) => {
   // A malformed id would make Mongoose throw a cast error.
   if (!mongoose.isValidObjectId(id)) return null;
 
-  return Batch.findById(id);
+  // A soft-deleted batch is gone for every active flow (including orders).
+  return Batch.findOne({ _id: id, ...ACTIVE_BATCH });
 };
 
 // Public details page: the same check without the private fields.
 export const getPublicBatchById = async (id: string) => {
   if (!mongoose.isValidObjectId(id)) return null;
 
-  return Batch.findById(id).select(PUBLIC_BATCH_FIELDS);
+  return Batch.findOne({ _id: id, ...ACTIVE_BATCH }).select(PUBLIC_BATCH_FIELDS);
 };
 
 // Shape of the data a verified operator sends to create a batch.
@@ -153,24 +185,47 @@ export const getOperatorBatches = async (
   operatorEmail: string,
   status?: string,
   page = 1,
-  limit = 10
+  limit = 10,
+  search?: string,
+  sort?: string
 ) => {
-  const filter: Record<string, unknown> = { operatorEmail };
+  const filter: Record<string, unknown> = { operatorEmail, ...ACTIVE_BATCH };
 
   if (status) {
     filter.status = status;
   }
 
+  // Search matches the batch title or the crop name (escaped input).
+  if (search?.trim()) {
+    const safeSearch = escapeRegex(search.trim());
+    filter.$or = [
+      { title: { $regex: safeSearch, $options: "i" } },
+      { cropName: { $regex: safeSearch, $options: "i" } },
+    ];
+  }
+
+  const sortBy = OPERATOR_SORT_OPTIONS[sort ?? ""] ?? OPERATOR_SORT_OPTIONS.newest;
+
   const [batches, total] = await Promise.all([
-    // Newest first.
     Batch.find(filter)
-      .sort({ createdAt: -1 })
+      .sort(sortBy)
       .skip((page - 1) * limit)
       .limit(limit),
     Batch.countDocuments(filter),
   ]);
 
-  return { batches, ...paginationMeta(total, page, limit) };
+  // reserved = kg no longer available (pending reservations + paid sales);
+  // confirmed = the paid part of it.
+  const confirmedByBatch = await getConfirmedKgByBatchIds(batches.map((batch) => batch._id));
+
+  return {
+    batches: batches.map((batch) => ({
+      ...batch.toObject(),
+      reservedKg: (batch.totalKg ?? 0) - (batch.availableKg ?? 0),
+      confirmedKg: confirmedByBatch.get(String(batch._id)) ?? 0,
+    })),
+    ...paginationMeta(total, page, limit),
+  };
 };
 
 // One batch of the logged-in operator (edit form pre-fill).
@@ -179,7 +234,7 @@ export const getOperatorBatches = async (
 export const getOperatorBatchById = async (operatorEmail: string, id: string) => {
   if (!mongoose.isValidObjectId(id)) return null;
 
-  return Batch.findOne({ _id: id, operatorEmail });
+  return Batch.findOne({ _id: id, operatorEmail, ...ACTIVE_BATCH });
 };
 
 // Fields an operator may change on an open batch.
@@ -212,29 +267,52 @@ export const updateBatch = async (
 
   const setFields: Record<string, unknown> = { ...updates };
 
-  // BR-06: totalKg can never drop below the kg already sold.
-  // availableKg is recalculated so the sold kg stays exactly the same.
-  if (updates.totalKg !== undefined) {
-    const soldKg = (batch.totalKg ?? 0) - (batch.availableKg ?? 0);
+  // BR-06: totalKg can never drop below the reserved kg (pending reservations
+  // + paid sales). Instead of a read-modify-write (which could overwrite a
+  // concurrent reservation/payment), totalKg and availableKg are adjusted
+  // together with $inc: the reserved kg stays exactly the same.
+  const delta = updates.totalKg !== undefined ? updates.totalKg - (batch.totalKg ?? 0) : 0;
+  if (delta !== 0) delete setFields.totalKg;
 
-    if (updates.totalKg < soldKg) {
-      throw httpError(400, `totalKg cannot be less than the ${soldKg} kg already sold`);
-    }
-
-    setFields.availableKg = updates.totalKg - soldKg;
+  if (delta < 0 && (batch.availableKg ?? 0) < -delta) {
+    const reservedKg = (batch.totalKg ?? 0) - (batch.availableKg ?? 0);
+    throw httpError(400, `totalKg cannot be less than the ${reservedKg} kg already reserved`);
   }
 
   // The condition repeats ownership + open state, so a batch that was
   // dispatched in the meantime cannot be edited by accident.
-  return Batch.findOneAndUpdate(
-    { _id: id, operatorEmail, status: "open" },
-    { $set: setFields },
-    { returnDocument: "after", runValidators: true }
-  );
+  const condition: Record<string, unknown> = { _id: id, operatorEmail, status: "open" };
+  if (delta < 0) {
+    // The atomic guard against reducing capacity below reserved kg.
+    condition.availableKg = { $gte: -delta };
+  }
+
+  const update: Record<string, unknown> = {};
+  if (Object.keys(setFields).length > 0) update.$set = setFields;
+  if (delta !== 0) update.$inc = { totalKg: delta, availableKg: delta };
+
+  if (Object.keys(update).length === 0) {
+    throw httpError(400, "Nothing to update");
+  }
+
+  const updated = await Batch.findOneAndUpdate(condition, update, {
+    returnDocument: "after",
+    runValidators: true,
+  });
+
+  if (!updated) {
+    // The pre-check passed but the batch changed meanwhile (or the new
+    // totalKg is below reserved kg).
+    throw httpError(409, "The batch changed while saving. Refresh and try again.");
+  }
+
+  return updated;
 };
 
-// Delete one own batch (BR-06: only when no confirmed orders exist).
+// Soft-delete one own batch (BR-06: only when no confirmed orders exist).
 // Returns null when the id is invalid or the batch is not the operator's.
+// Orders and payment records are never touched - the batch document stays
+// in MongoDB and only disappears from the active app lists.
 export const deleteBatch = async (operatorEmail: string, id: string) => {
   const batch = await getOperatorBatchById(operatorEmail, id);
   if (!batch) return null;
@@ -245,7 +323,19 @@ export const deleteBatch = async (operatorEmail: string, id: string) => {
     throw httpError(409, "This batch has confirmed orders and cannot be deleted");
   }
 
-  await batch.deleteOne();
+  // Unpaid orders may still hold reserved kg (or be paid later), so they must
+  // be resolved before the batch disappears.
+  const activeOrders = await countActiveOrdersByBatch(id);
+  if (activeOrders > 0) {
+    throw httpError(409, "This batch has active reservations. Wait for them to finish or cancel them first.");
+  }
+
+  // Expired batches are NOT auto-deleted; this only runs on the operator's
+  // explicit request.
+  batch.isDeleted = true;
+  batch.deletedAt = new Date();
+  await batch.save();
+
   return batch;
 };
 
@@ -294,26 +384,37 @@ export const updateBatchStatus = async (operatorEmail: string, id: string, newSt
 // One page of the buyer list of one own batch, with a summary for the header.
 // Ownership is checked first - another operator's batch is a 404.
 export const getBatchOrdersForOperator = async (
-  operatorEmail: string,
+  requesterEmail: string,
   id: string,
   page = 1,
-  limit = 10
+  limit = 10,
+  isAdmin = false
 ) => {
-  const batch = await getOperatorBatchById(operatorEmail, id);
+  // Admins may inspect any batch; operators only their own (404 otherwise).
+  const batch = isAdmin ? await getBatchById(id) : await getOperatorBatchById(requesterEmail, id);
   if (!batch) return null;
 
   // The summary covers ALL orders of the batch, not just the visible page.
-  const [orderPage, revenue] = await Promise.all([
+  const [orderPage, revenue, confirmedByBatch] = await Promise.all([
     getOrdersByBatch(id, page, limit),
     getPaidRevenueByBatch(id),
+    getConfirmedKgByBatchIds([batch._id]),
   ]);
+
+  // Reserved = kg removed from the pool (pending reservations + paid sales).
+  const reservedKg = (batch.totalKg ?? 0) - (batch.availableKg ?? 0);
 
   const summary = {
     totalOrders: orderPage.total,
-    // Kg sold is exactly the kg removed from the batch capacity.
-    totalKgSold: (batch.totalKg ?? 0) - (batch.availableKg ?? 0),
+    // Kept for existing clients: kg sold/reserved of the batch.
+    totalKgSold: reservedKg,
     kgLeft: batch.availableKg ?? 0,
     revenue,
+    // Explicit inventory numbers for the operator/admin UI.
+    totalKg: batch.totalKg ?? 0,
+    availableKg: batch.availableKg ?? 0,
+    reservedKg,
+    confirmedKg: confirmedByBatch.get(String(batch._id)) ?? 0,
   };
 
   return { batch, ...orderPage, summary };
@@ -323,8 +424,8 @@ export const getBatchOrdersForOperator = async (
 // Revenue is added by the operator module.
 export const getOperatorBatchStats = async (operatorEmail: string) => {
   const [batchStats] = await Batch.aggregate([
-    // 1. Only this operator's batches.
-    { $match: { operatorEmail } },
+    // 1. Only this operator's active batches.
+    { $match: { operatorEmail, isDeleted: { $ne: true } } },
     // 2. One row with all three numbers.
     {
       $group: {
@@ -345,41 +446,82 @@ export const getOperatorBatchStats = async (operatorEmail: string) => {
   };
 };
 
-// Reduce the available kg after a validated payment - EXACTLY ONCE per order.
-// ONE atomic conditional update: the kg is subtracted and the order id is
-// written to the idempotency ledger in the same document operation, so two
-// buyers paying for the last kg can never push availableKg below 0, and a
-// retried webhook can never subtract the same order twice.
-// Returns the batch on success (or when this order already took its kg),
-// and null only when there is genuinely not enough kg left.
-export const applyStockForOrder = async (
+// ---- Inventory reservation ledger -----------------------------------------
+// availableKg is the single source of truth for free stock:
+// reservedKg (total - available) includes pending reservations AND confirmed
+// sales, while confirmedKg is the paid subset.
+
+// Hold kg for a new order - ONE atomic conditional update, so concurrent
+// orders can never push availableKg below 0 (no overselling).
+// Returns the updated batch, or null when the kg is gone or the batch closed.
+export const reserveStockForOrder = async (
   batchId: mongoose.Types.ObjectId,
   orderId: mongoose.Types.ObjectId,
   quantityKg: number,
   session?: mongoose.ClientSession
 ) => {
-  const updated = await Batch.findOneAndUpdate(
+  return Batch.findOneAndUpdate(
     {
       _id: batchId,
       status: "open",
+      isDeleted: { $ne: true },
+      // The harvest day itself is inclusive (Asia/Dhaka).
+      harvestDate: { $gte: startOfDhakaDay(new Date()) },
       availableKg: { $gte: quantityKg },
-      stockDeductedOrderIds: { $ne: orderId },
+      reservedOrderIds: { $ne: orderId },
     },
-    { $inc: { availableKg: -quantityKg }, $addToSet: { stockDeductedOrderIds: orderId } },
+    { $inc: { availableKg: -quantityKg }, $addToSet: { reservedOrderIds: orderId } },
     { returnDocument: "after", session }
   );
+};
 
-  if (updated) return updated;
+// Return a reservation to the pool. Idempotent: only a reserved and NOT
+// consumed order can be released, so a paid order is never released.
+export const releaseStockForOrder = async (
+  batchId: mongoose.Types.ObjectId,
+  orderId: mongoose.Types.ObjectId,
+  quantityKg: number,
+  session?: mongoose.ClientSession
+) => {
+  return Batch.findOneAndUpdate(
+    { _id: batchId, reservedOrderIds: orderId, consumedOrderIds: { $ne: orderId } },
+    { $inc: { availableKg: quantityKg }, $pull: { reservedOrderIds: orderId } },
+    { returnDocument: "after", session }
+  );
+};
 
-  // The update can fail because the kg is gone OR because an earlier attempt
-  // already took this order's kg. The ledger tells the two apart - a retry
-  // must not be mistaken for an oversold order.
-  return Batch.findOne({ _id: batchId, stockDeductedOrderIds: orderId }).session(session ?? null);
+// Turn a reservation into a confirmed sale WITHOUT touching availableKg.
+// Idempotent: the consumed ledger makes a webhook retry a no-op.
+export const consumeStockForOrder = async (
+  batchId: mongoose.Types.ObjectId,
+  orderId: mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession
+) => {
+  return Batch.findOneAndUpdate(
+    { _id: batchId, reservedOrderIds: orderId, consumedOrderIds: { $ne: orderId } },
+    { $addToSet: { consumedOrderIds: orderId } },
+    { returnDocument: "after", session }
+  );
+};
+
+// True when this order's kg was already taken from the batch: either the
+// reservation was consumed, or it is a legacy order deducted after payment.
+export const hasStockBeenTaken = async (
+  batchId: mongoose.Types.ObjectId,
+  orderId: mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession
+) => {
+  const found = await Batch.findOne({
+    _id: batchId,
+    $or: [{ consumedOrderIds: orderId }, { stockDeductedOrderIds: orderId }],
+  }).session(session ?? null);
+
+  return Boolean(found);
 };
 
 // Admin overview: one page of every batch of every operator (read-only).
 export const getAdminBatches = async (status?: string, page = 1, limit = 10) => {
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { ...ACTIVE_BATCH };
 
   if (status) {
     filter.status = status;
@@ -396,7 +538,7 @@ export const getAdminBatches = async (status?: string, page = 1, limit = 10) => 
   return { batches, ...paginationMeta(total, page, limit) };
 };
 
-// Total number of batches on the platform (admin overview card).
+// Total number of active batches on the platform (admin overview card).
 export const countAllBatches = async () => {
-  return Batch.countDocuments({});
+  return Batch.countDocuments(ACTIVE_BATCH);
 };

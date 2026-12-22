@@ -5,13 +5,19 @@ import { getStripe } from "../../config/stripe.js";
 import { httpError } from "../../utils/httpError.js";
 import { paginationMeta } from "../../utils/query.js";
 import { isMissingCheckoutSession, isTransactionUnsupported } from "../../utils/stripeError.js";
-import { applyStockForOrder } from "../batch/batch.service.js";
+import {
+  consumeStockForOrder,
+  hasStockBeenTaken,
+  releaseStockForOrder,
+  reserveStockForOrder,
+} from "../batch/batch.service.js";
 import {
   getOrderById,
   markOrderFailed,
   markOrderPaid,
   markOrderRefundPending,
   setOrderCheckoutSession,
+  setOrderInventoryStatus,
 } from "../order/order.service.js";
 import Payment from "./payment.model.js";
 
@@ -201,21 +207,30 @@ const finalizePaidOrder = async (
 
   await ensureValidPaymentRecord(order, checkoutSession, session);
 
-  // Atomic, ledger-guarded decrement: exactly once per order, even on retries.
-  const batch = await applyStockForOrder(
-    order.batchId,
-    order._id,
-    order.quantityKg ?? 0,
-    session
-  );
-
-  if (!batch) {
-    // The kg is gone. The payment is real, so the VALID record stays
-    // and the order is marked for a refund instead.
-    return markOrderRefundPending(orderId, session);
+  // 1) Normal case: the order already holds a reservation. Consume it
+  //    WITHOUT touching availableKg - the kg left the pool at order time.
+  if (await consumeStockForOrder(order.batchId, order._id, session)) {
+    await setOrderInventoryStatus(String(order._id), "consumed", session);
+    return order;
   }
 
-  return order;
+  // 2) Legacy order whose kg was deducted after payment (before the
+  //    reservation model). Nothing to deduct again.
+  if (await hasStockBeenTaken(order.batchId, order._id, session)) {
+    await setOrderInventoryStatus(String(order._id), "consumed", session);
+    return order;
+  }
+
+  // 3) No reservation survived (crash, legacy pending order): reserve now.
+  if (await reserveStockForOrder(order.batchId, order._id, order.quantityKg ?? 0, session)) {
+    await consumeStockForOrder(order.batchId, order._id, session);
+    await setOrderInventoryStatus(String(order._id), "consumed", session);
+    return order;
+  }
+
+  // 4) The kg is gone. The payment is real, so the VALID record stays
+  //    and the order is marked for a refund instead.
+  return markOrderRefundPending(orderId, session);
 };
 
 // Confirm an order after Stripe says it was paid.
@@ -263,6 +278,11 @@ export const failPayment = async (orderId: string, status: "FAILED" | "CANCELLED
   // Never write a failure record over a real payment.
   if (order.paymentStatus === "paid") return;
   if (order.status !== "failed") return;
+
+  // The buyer never paid: give the reserved kg back. Idempotent, and it
+  // can never release a consumed (paid) reservation.
+  await releaseStockForOrder(order.batchId, order._id, order.quantityKg ?? 0);
+  await setOrderInventoryStatus(String(order._id), "released");
 
   const record = {
     orderId: order._id,

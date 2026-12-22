@@ -22,10 +22,25 @@ const batchSchema = new mongoose.Schema({
   totalKg: { type: Number, required: true },
   // Starts equal to totalKg and goes down after each valid payment.
   availableKg: { type: Number, required: true },
-  // Idempotency ledger of the payment flow: an order id is pushed in the
-  // SAME atomic update that subtracts its kg, so a retried webhook can never
-  // decrement twice. Hidden from every API response.
+  // Legacy payment ledger (orders whose kg was deducted after payment,
+  // before the reservation model). Kept so old paid orders are never
+  // deducted a second time.
   stockDeductedOrderIds: {
+    type: [mongoose.Schema.Types.ObjectId],
+    default: [],
+    select: false,
+  },
+
+  // Reservation ledgers (hidden from API responses):
+  // - reservedOrderIds: orders currently holding stock (pending payment).
+  // - consumedOrderIds: reservations confirmed by a payment. No kg changes
+  //   when a reservation moves here, so a webhook retry cannot deduct twice.
+  reservedOrderIds: {
+    type: [mongoose.Schema.Types.ObjectId],
+    default: [],
+    select: false,
+  },
+  consumedOrderIds: {
     type: [mongoose.Schema.Types.ObjectId],
     default: [],
     select: false,
@@ -35,6 +50,11 @@ const batchSchema = new mongoose.Schema({
   deliveryCharge: { type: Number, required: true },
 
   status: { type: String, enum: BATCH_STATUSES, default: "open" },
+
+  // Soft delete: the document (and the orders/payments that reference it)
+  // stays in MongoDB, it just disappears from the active lists.
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date },
 
   // Copied from the logged-in operator.
   operatorName: { type: String, required: true },

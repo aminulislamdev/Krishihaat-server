@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { verifyAdmin } from "../../middlewares/verifyAdmin.js";
 import { verifyOperator } from "../../middlewares/verifyOperator.js";
+import { verifyOperatorOrAdmin } from "../../middlewares/verifyOperatorOrAdmin.js";
 import { verifyToken } from "../../middlewares/verifyToken.js";
 import {
   createBatchHandler,
@@ -36,8 +37,8 @@ batchRoutes.delete("/:id", verifyToken, verifyOperator, deleteBatchHandler);
 // Public: details page of one batch.
 batchRoutes.get("/:id", getBatchHandler);
 
-// Owner: the buyer list of one own batch (with summary).
-batchRoutes.get("/:id/orders", verifyToken, verifyOperator, getBatchOrdersHandler);
+// Owner operator or admin: the buyer list of one batch (with summary).
+batchRoutes.get("/:id/orders", verifyToken, verifyOperatorOrAdmin, getBatchOrdersHandler);
 
 // Routes mounted at /api/admin/batches
 export const adminBatchRoutes = Router();

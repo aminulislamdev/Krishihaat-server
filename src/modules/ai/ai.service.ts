@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { env } from "../../config/env.js";
+import { startOfDhakaDay } from "../../utils/harvestDate.js";
 import { httpError } from "../../utils/httpError.js";
 import Batch from "../batch/batch.model.js";
 import Crop from "../crop/crop.model.js";
@@ -20,7 +21,14 @@ KrishiHaat is a farm-to-home pre-order marketplace in Bangladesh where buyers re
 // Only the fields the model needs, so the prompt stays small and cheap.
 const loadMarketContext = async (): Promise<string> => {
   const [batches, crops] = await Promise.all([
-    Batch.find({ status: "open", availableKg: { $gt: 0 } })
+    // Only batches a buyer could really order: open, in stock, not expired
+    // in Asia/Dhaka and not soft-deleted.
+    Batch.find({
+      status: "open",
+      availableKg: { $gt: 0 },
+      isDeleted: { $ne: true },
+      harvestDate: { $gte: startOfDhakaDay(new Date()) },
+    })
       .select("cropName district pricePerKg availableKg minOrderKg harvestDate farmName")
       .sort({ harvestDate: 1 })
       .limit(40)
